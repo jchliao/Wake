@@ -10,6 +10,7 @@ from scipy.interpolate import RectBivariateSpline
 from py_wake.utils import fuga_utils
 from py_wake.utils.gradients import cabs
 from py_wake.utils.grid_interpolator import GridInterpolator
+from py_wake.utils.model_utils import DeprecatedModel
 import glob
 from xarray.core.merge import merge_attrs
 
@@ -62,6 +63,19 @@ class FugaDeficit(WakeDeficitModel, BlockageDeficitModel, FugaUtils):
                 return du_interpolator.ev(x, y)
             self.lut_interpolator = interp
 
+        X, Y = np.meshgrid(self.x, self.y)
+        self.lut_interpolator([X, Y, X * 0 + self.zHub])
+        du_zhub = self.lut_interpolator([X, Y, X * 0 + self.zHub])
+        self.setup_wake_radius(du_zhub)
+
+    def setup_wake_radius(self, du_zhub):
+        # set wake limit center_deficit * np.exp(-2)), corresponding to value of 2 sigma for a gaussian profile
+        wake_radius_arr = self.y[np.argmin((du_zhub > (du_zhub[0] * np.exp(-2))), 0)]
+
+        rp = len(self.x) // 4
+        wake_radius_arr[:rp] = 0  # set upstream to 0
+        self.wake_radius_arr = wake_radius_arr
+
     def load(self):
         du = self.init_lut(self.load_luts(['UL'])[0],
                            smooth2zero_x=self.smooth2zero_x, smooth2zero_y=self.smooth2zero_y,
@@ -81,8 +95,7 @@ class FugaDeficit(WakeDeficitModel, BlockageDeficitModel, FugaUtils):
         return self.mdu_ijlk * (ct_ilk * WS_eff_ilk**2 / WS_ilk)[:, na]
 
     def wake_radius(self, D_src_il, dw_ijlk, **_):
-        # Set at twice the source radius for now
-        return np.zeros_like(dw_ijlk) + D_src_il[:, na, :, na]
+        return np.interp(dw_ijlk, self.x, self.wake_radius_arr)
 
 
 class FugaYawDeficit(FugaDeficit):
@@ -137,6 +150,10 @@ class FugaYawDeficit(FugaDeficit):
                 assert np.all(z == self.z[0]), f'LUT table contains z={self.z} only'
                 return np.moveaxis([UL_interpolator.ev(x, y), UT_interpolator.ev(x, y)], 0, -1)
             self.lut_interpolator = interp
+        X, Y = np.meshgrid(self.x, self.y)
+        self.lut_interpolator([X, Y, X * 0 + self.zHub])
+        du_zhub = self.lut_interpolator([X, Y, X * 0 + self.zHub])[:, :, 0]
+        self.setup_wake_radius(du_zhub)
 
     def _calc_layout_terms(self, dw_ijlk, hcw_ijlk, z_ijlk, D_src_il, **_):
         self.mdu_ijlk = (self.interpolate(dw_ijlk, cabs(hcw_ijlk), z_ijlk))
@@ -160,7 +177,7 @@ class FugaYawDeficit(FugaDeficit):
         return self.calc_deficit_downwind(**kwargs)
 
 
-class Fuga(PropagateDownwind):
+class Fuga(PropagateDownwind, DeprecatedModel):
     def __init__(self, LUT_path, site, windTurbines,
                  rotorAvgModel=None, deflectionModel=None, turbulenceModel=None,
                  smooth2zero_x=None, smooth2zero_y=None, remove_wriggles=False):
@@ -189,9 +206,10 @@ class Fuga(PropagateDownwind):
                                                                  remove_wriggles=remove_wriggles),
                                    rotorAvgModel=rotorAvgModel, superpositionModel=LinearSum(),
                                    deflectionModel=deflectionModel, turbulenceModel=turbulenceModel)
+        DeprecatedModel.__init__(self, 'py_wake.literature.fuga.Ott_2014')
 
 
-class FugaBlockage(All2AllIterative):
+class FugaBlockage(All2AllIterative, DeprecatedModel):
     def __init__(self, LUT_path, site, windTurbines, rotorAvgModel=None,
                  deflectionModel=None, turbulenceModel=None, convergence_tolerance=1e-6, remove_wriggles=False):
         """
@@ -217,19 +235,22 @@ class FugaBlockage(All2AllIterative):
                                   rotorAvgModel=rotorAvgModel, superpositionModel=LinearSum(),
                                   deflectionModel=deflectionModel, blockage_deficitModel=fuga_deficit,
                                   turbulenceModel=turbulenceModel, convergence_tolerance=convergence_tolerance)
+        DeprecatedModel.__init__(self, 'py_wake.literature.fuga.Ott_2014_Blockage')
 
 
 class FugaMultiLUTDeficit(XRLUTDeficitModel, FugaDeficit):
     def __init__(self, LUT_path_lst=tfp + 'fuga/2MW/multilut/LUTs_Zeta0=0.00e+00_16_32_*_zi400_z0=0.00001000_z9.8-207.9_UL_nx128_ny128_dx20.0_dy5.0.nc',
                  z_lst=None, TI_ref_height=None, bounds='limit',
+                 smooth2zero_x=None, smooth2zero_y=None, remove_wriggles=False,
                  rotorAvgModel=None, groundModel=None,
-                 use_effective_ws=True, use_effective_ti=False):
+                 use_effective_ti=False):
 
+        fuga_kwargs = dict(smooth2zero_x=smooth2zero_x, smooth2zero_y=smooth2zero_y, remove_wriggles=remove_wriggles)
         if isinstance(LUT_path_lst, str):
-            da_lst = [FugaXRLUT(f).UL for f in glob.glob(LUT_path_lst)]
+            da_lst = [FugaXRLUT(f, **fuga_kwargs).UL for f in glob.glob(LUT_path_lst)]
             assert len(da_lst), f"No files found matching {LUT_path_lst}"
         else:
-            da_lst = [FugaXRLUT(f).UL for f in LUT_path_lst]
+            da_lst = [FugaXRLUT(f, **fuga_kwargs).UL for f in LUT_path_lst]
 
         dims = ['d_h', 'zeta0', 'zi', 'z0']
 
@@ -239,18 +260,25 @@ class FugaMultiLUTDeficit(XRLUTDeficitModel, FugaDeficit):
 
         if z_lst is None:
             z_lst = np.sort(np.unique([da.z for da in da_lst]))
-        da_lst = [da.interp(z=z_lst) for da in da_lst]
+        x_lst = np.sort(np.unique([da.x for da in da_lst]))
+        y_lst = np.sort(np.unique([da.y for da in da_lst]))
+        da_lst = [da.interp(z=z_lst, x=x_lst, y=y_lst) for da in da_lst]
 
         # combine_by_coords does not always merge attributes correctly
         attrs = merge_attrs([da.attrs for da in da_lst], combine_attrs='drop_conflicts')
         da = xr.combine_by_coords(da_lst, combine_attrs='drop').squeeze()
         da.attrs = attrs
+        self.x, self.y = da.x.values, da.y.values
         self._args4model = {k + "_ilk" for k in ['zeta0', 'zi'] if k in da.dims}
 
         method = ['nearest'] + (['linear'] * (len(da.dims) - 1))
         XRLUTDeficitModel.__init__(self, da, get_input=self.get_input, method=method, bounds=bounds,
                                    rotorAvgModel=rotorAvgModel, groundModel=groundModel,
-                                   use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
+                                   use_effective_ws=False, use_effective_ti=use_effective_ti)
+
+    def wake_radius(self, D_src_il, dw_ijlk, **_):
+        # Set at twice the source radius for now
+        return np.zeros_like(dw_ijlk) + D_src_il[:, na, :, na]
 
     def calc_deficit(self, WS_ilk, WS_eff_ilk, dw_ijlk, hcw_ijlk, z_ijlk, ct_ilk, D_src_il, **kwargs):
         # bypass XRLUTDeficitModel.calc_deficit

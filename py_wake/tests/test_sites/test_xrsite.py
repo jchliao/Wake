@@ -1,6 +1,6 @@
 from py_wake import np
 from py_wake.site.shear import PowerShear
-from py_wake.site.xrsite import XRSite, GlobalWindAtlasSite
+from py_wake.site.xrsite import XRSite, GlobalWindAtlasSite, UniformSite
 import xarray as xr
 from py_wake.tests import npt
 import pytest
@@ -98,7 +98,17 @@ def complex_ws_site():
 @pytest.fixture
 def pywasp_pwc_point():
     pwc_file = tfp + "pwc_parquo_fictio_small.nc"
-    return xr.open_dataset(pwc_file)
+    ds = xr.open_dataset(pwc_file)
+    ds['not_needed'] = ds['A'] * np.random.random(ds['A'].shape)
+    return ds
+
+
+@pytest.fixture
+def pywasp_pwc_percent():
+    pwc_file = tfp + "pwc_parquo_fictio_small.nc"
+    ds = xr.open_dataset(pwc_file)
+    ds['wdfreq'] = ds['wdfreq'] * 100
+    return ds
 
 
 @pytest.fixture
@@ -470,6 +480,23 @@ def test_neighbour_farm_speed():
     npt.assert_array_almost_equal(sim_res.aep().sel(wt=np.arange(len(wt_x))), sim_res_wake_site.aep(), 2)
 
 
+def test_from_flowbox():
+    wts = V80()
+
+    x, y = np.random.random([2, 20]) * 1000
+    site = UniformSite(p_wd=[1], ti=0.1, ws=8)
+
+    wf_model = PropagateDownwind(site, wts,
+                                 wake_deficitModel=BastankhahGaussianDeficit(),
+                                 superpositionModel=LinearSum())
+
+    sim_res = wf_model(x - 2000, y, wd=[270])  # wd = [wdir, wdir+1] does not cause an error
+
+    flow_box = sim_res.flow_box(x, y, V80()._hub_heights[0])
+
+    wake_site = XRSite.from_flow_box(flow_box)
+
+
 @pytest.mark.parametrize('h,wd,ws,h_i,wd_l,ws_k', [
     ([110], range(5, 25), [9, 10, 11], 110, [11.5, 12.5], [9.8, 10.2]),
     ([100, 110, 120], range(360), [9.8], 110, range(360), [9.8]),
@@ -564,39 +591,50 @@ def test_interp_mixed_methods(method, ref):
     npt.assert_array_almost_equal(site.interp(site.ds.P, lw).squeeze(), ref)
 
 
-def test_from_pywasp_pwc_point(pywasp_pwc_point):
+@pytest.mark.parametrize('method_speedup,ref', [('park', 0),
+                                                ('global_weibull', 1),
+                                                ])
+def test_from_pwc_point(method_speedup, ref, pywasp_pwc_point):
 
-    site = XRSite.from_pywasp_pwc(pywasp_pwc_point)
+    site = XRSite.from_pwc(pwc=pywasp_pwc_point, method_speedup=method_speedup, drop_vars=['not_needed'])
 
-    A = np.array([
-        [5.757, 6.088, 5.369],
-        [5.584, 5.806, 5.358],
-        [7.506, 7.707, 7.098],
-        [9.383, 10.082, 11.018],
-        [8.835, 9.644, 10.244],
-        [6.464, 7.071, 7.066],
-        [6.265, 6.626, 5.846],
-        [7.562, 7.858, 7.289],
-        [10.005, 10.42, 10.124],
-        [10.046, 11.211, 12.218],
-        [8.821, 9.624, 10.19],
-        [5.948, 6.504, 6.499]
-    ])
+    A = (
+        np.array([
+            [5.757, 6.088, 5.369],
+            [5.584, 5.806, 5.358],
+            [7.506, 7.707, 7.098],
+            [9.383, 10.082, 11.018],
+            [8.835, 9.644, 10.244],
+            [6.464, 7.071, 7.066],
+            [6.265, 6.626, 5.846],
+            [7.562, 7.858, 7.289],
+            [10.005, 10.42, 10.124],
+            [10.046, 11.211, 12.218],
+            [8.821, 9.624, 10.19],
+            [5.948, 6.504, 6.499]
+        ]),
+        np.array([5.757, 5.584, 7.506, 10.082, 9.644, 7.066, 6.265, 7.562,
+                  10.124, 11.211, 9.624, 6.499])
+    )[ref]
 
-    k = np.array([
-        [1.912109, 1.919922, 1.990234],
-        [2.162109, 2.166016, 2.169922],
-        [2.638672, 2.626953, 2.771484],
-        [3.033203, 3.044922, 3.044922],
-        [2.884766, 2.880859, 2.697266],
-        [2.666016, 2.666016, 2.666016],
-        [2.513672, 2.501953, 2.470703],
-        [2.529297, 2.548828, 2.509766],
-        [2.533203, 2.537109, 2.533203],
-        [2.310547, 2.333984, 2.337891],
-        [1.986328, 1.986328, 1.900391],
-        [1.767578, 1.767578, 1.767578]
-    ])
+    k = (
+        np.array([
+            [1.912109, 1.919922, 1.990234],
+            [2.162109, 2.166016, 2.169922],
+            [2.638672, 2.626953, 2.771484],
+            [3.033203, 3.044922, 3.044922],
+            [2.884766, 2.880859, 2.697266],
+            [2.666016, 2.666016, 2.666016],
+            [2.513672, 2.501953, 2.470703],
+            [2.529297, 2.548828, 2.509766],
+            [2.533203, 2.537109, 2.533203],
+            [2.310547, 2.333984, 2.337891],
+            [1.986328, 1.986328, 1.900391],
+            [1.767578, 1.767578, 1.767578]
+        ]),
+        np.array([1.919922, 2.166016, 2.638672, 3.044922, 2.880859, 2.666016,
+                  2.501953, 2.529297, 2.533203, 2.333984, 1.986328, 1.767578])
+    )[ref]
 
     wdfreq = np.array([
         [0.0544071, 0.0532056, 0.04288784],
@@ -613,17 +651,28 @@ def test_from_pywasp_pwc_point(pywasp_pwc_point):
         [0.06993906, 0.07252219, 0.0717409]
     ])
 
-    speedups = np.array([
-        [0.94574503, 0.96176405, 0.97405529, 0.85145872, 0.86463324,
-         0.91415641, 0.94562806, 0.962134, 0.9601336, 0.82210133,
-         0.86466306, 0.91451415, 0.94574503],
-        [1., 1., 1., 0.9150481, 0.94375361,
-         1., 1., 1., 1., 0.91755896,
-         0.94337573, 1., 1.],
-        [0.8811313, 0.92283872, 0.92266141, 1., 1.,
-         0.99929289, 0.88201829, 0.92721526, 0.97155348, 1.,
-         1., 0.99923124, 0.8811313]
-    ])
+    speedups = (
+        np.array([
+            [0.94574503, 0.96176405, 0.97405529, 0.85145872, 0.86463324,
+             0.91415641, 0.94562806, 0.962134, 0.9601336, 0.82210133,
+             0.86466306, 0.91451415, 0.94574503],
+            [1., 1., 1., 0.9150481, 0.94375361,
+             1., 1., 1., 1., 0.91755896,
+             0.94337573, 1., 1.],
+            [0.8811313, 0.92283872, 0.92266141, 1., 1.,
+             0.99929289, 0.88201829, 0.92721526, 0.97155348, 1.,
+             1., 0.99923124, 0.8811313]
+        ]),
+        np.array([[1.00012085, 1.00000037, 1., 0.93050706, 0.91616416,
+                   0.91480328, 1.00011677, 1., 0.98824575, 0.89596567,
+                   0.91656276, 0.91521773, 1.00012085],
+                  [1.05749522, 1.03975645, 1.02663576, 1., 1.,
+                   1.00070761, 1.05762171, 1.03935626, 1.02927942, 1.,
+                   1., 1.00076935, 1.05749522],
+                  [0.93179214, 0.95952751, 0.9472372, 1.09283872, 1.05959859,
+                   1., 0.93284169, 0.96370699, 1., 1.08984822,
+                   1.06002303, 1., 0.93179214]])
+    )[ref]
 
     sector = np.linspace(0.0, 330.0, 12)
 
@@ -647,15 +696,26 @@ def test_from_pywasp_pwc_point(pywasp_pwc_point):
     npt.assert_allclose(site.ds.Speedup.values, speedups, rtol=1e-8)
 
 
-def test_from_pywasp_pwc_cuboid(pywasp_pwc_cuboid):
+def test_from_pwc_cuboid(pywasp_pwc_cuboid):
 
-    site = XRSite.from_pywasp_pwc(pywasp_pwc_cuboid)
+    site = XRSite.from_pwc(pywasp_pwc_cuboid)
 
     assert all(d in site.ds.dims for d in ["x", "y", "h"])
     assert site.ds.wd.size == 13
     npt.assert_almost_equal(site.ds.Weibull_A.values[0, 0, 0, 0], 6.208063)
     npt.assert_almost_equal(site.ds.Weibull_k.values[1, 1, 0, 1], 2.4550781)
     npt.assert_almost_equal(site.ds.Sector_frequency.values[0, 0, 0, 0], 0.05975334)
+
+
+def test_from_pwc_existing(pywasp_pwc_point):
+    with pytest.raises(Exception):
+        XRSite.from_pwc(pwc=pywasp_pwc_point, method_speedup='existing')
+
+
+def test_from_pwc_percentage(pywasp_pwc_percent):
+    npt.assert_allclose(pywasp_pwc_percent['wdfreq'].sum('sector'), 100, rtol=1e-4)
+    site = XRSite.from_pwc(pwc=pywasp_pwc_percent, method_speedup='global_weibull')
+    npt.assert_allclose(site.ds.Sector_frequency[:, :-1].sum('wd'), 1, rtol=1e-4)
 
 
 def test_gradients():

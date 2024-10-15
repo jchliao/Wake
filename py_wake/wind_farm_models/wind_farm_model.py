@@ -208,8 +208,10 @@ class WindFarmModel(ABC):
             norm = 1
 
         if with_wake_loss is False:
-            power_ilk = self.windTurbines.power(ws=localWind.WS_ilk,
-                                                **self.get_wt_kwargs(localWind.TI.ilk(), kwargs_ilk))
+            wd, ws = self.site.get_defaults(wd, ws)
+            I, L, K, = len(x), len(np.atleast_1d(wd)), len(np.atleast_1d(ws))
+            power_ilk = np.broadcast_to(self.windTurbines.power(ws=localWind.WS_ilk,
+                                                                **self.get_wt_kwargs(localWind.TI.ilk(), kwargs_ilk)), (I, L, K))
         return (power_ilk * P_ilk / norm * 24 * 365 * 1e-9).sum()
 
     @abstractmethod
@@ -270,18 +272,21 @@ class WindFarmModel(ABC):
     def _multiprocessing_chunks(self, wd, ws, time,
                                 n_cpu, wd_chunks, ws_chunks, **kwargs):
         n_cpu = n_cpu or multiprocessing.cpu_count()
-        wd_chunks = np.minimum(wd_chunks or n_cpu, len(wd))
-        ws_chunks = np.minimum(ws_chunks or 1, len(ws))
+        wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
+        ws_chunks = int(np.minimum(ws_chunks or 1, len(ws)))
 
         if time is not False:
-            wd_chunks = ws_chunks = np.maximum(ws_chunks, wd_chunks)
+            wd_chunks = ws_chunks = int(np.maximum(ws_chunks, wd_chunks))
 
         wd_i = np.linspace(0, len(wd) + 1, wd_chunks + 1).astype(int)
         ws_i = np.linspace(0, len(ws) + 1, ws_chunks + 1).astype(int)
         if n_cpu > 1:
             map_func = get_pool_map(n_cpu)
         else:
-            map_func = map
+            from tqdm import tqdm
+
+            def map_func(f, iter):
+                return tqdm(map(f, iter), total=len(iter), disable=not self.verbose)
 
         if time is False:
             # (wd x ws) matrix
@@ -293,8 +298,7 @@ class WindFarmModel(ABC):
             if time is True:
                 time = np.arange(len(wd))
             slice_lst = [(slice(wd_i0, wd_i1), slice(wd_i0, wd_i1))
-                         for wd_i0, wd_i1 in zip(wd_i[:-1], wd_i[1:])
-                         ]
+                         for wd_i0, wd_i1 in zip(wd_i[:-1], wd_i[1:])]
 
         I, L, K = len(kwargs.get('x_ilk', kwargs.get('x'))), len(wd), len(ws)
 
@@ -309,6 +313,8 @@ class WindFarmModel(ABC):
                 return arg[:, wd_slice]
             elif s in {(I, L, K), (1, L, K)}:
                 return arg[:, wd_slice][:, :, ws_slice]
+            elif s in {(I, 1, K), (1, 1, K)}:
+                return arg[:, :, ws_slice]
             elif s == (L,):
                 return arg[wd_slice]
             # elif s == (L, K):
@@ -443,6 +449,8 @@ class SimulationResult(xr.Dataset):
             if n[-4:] == '_ilk':
                 if n[:-4] not in data_vars:
                     data_vars[n[:-4]] = getattr(localWind, n[:-4])
+                    if 'i' in data_vars[n[:-4]].dims:
+                        data_vars[n[:-4]] = data_vars[n[:-4]].rename(i='wt')
             elif n in ['ws_lower', 'ws_upper']:
                 if 'time' not in lw:
                     v = localWind[n]
@@ -643,15 +651,16 @@ class SimulationResult(xr.Dataset):
                                                     spl_jlkf.reshape(X.shape + (spl_jlkf.shape[1:])))},
                           coords={'x': X[0], 'y': Y[:, 0], 'wd': self.wd, 'ws': self.ws, 'freq': nm.freqs})
 
-    def flow_box(self, x, y, h, wd=None, ws=None):
+    def flow_box(self, x, y, h, wd=None, ws=None, time=None):
         X, Y, H = np.meshgrid(x, y, h)
         x_j, y_j, h_j = X.flatten(), Y.flatten(), H.flatten()
 
-        wd, ws = self._wd_ws(wd, ws)
-        lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(
-            x_j, y_j, h_j,
-            self.sel(wd=wd, ws=ws)
-        )
+        if time is not None:
+
+            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(x_j, y_j, h_j, self.sel(time=time))
+        else:
+            wd, ws = self._wd_ws(wd, ws)
+            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(x_j, y_j, h_j, self.sel(wd=wd, ws=ws))
 
         return FlowBox(self, X, Y, H, lw_j, WS_eff_jlk, TI_eff_jlk)
 
@@ -663,7 +672,7 @@ class SimulationResult(xr.Dataset):
             if 'h' not in self.dims or len(np.atleast_1d(self.h.values)) == 0:
                 h = self.windFarmModel.windTurbines.hub_height()
 
-            grid = grid(x_i=self.x, y_i=self.y, h_i=h,
+            grid = grid(x_i=self.x.values, y_i=self.y.values, h_i=h,
                         d_i=self.windFarmModel.windTurbines.diameter(self.type))
         else:
             plane = (None,)
@@ -678,7 +687,8 @@ class SimulationResult(xr.Dataset):
                     if k in self:
                         wt_kwargs[k] = self[k].ilk()
                     elif k in {'dw_ijlk', 'hcw_ijlk', 'cw_ijlk', 'dh_ijlk'}:
-                        self.windFarmModel.site.distance.setup(self.x.ilk(), self.y.ilk(), self.h.ilk())
+                        z_ilk = self.windFarmModel.site.elevation(self.x.ilk(), self.y.ilk())
+                        self.windFarmModel.site.distance.setup(self.x.ilk(), self.y.ilk(), self.h.ilk(), z_ilk)
                         dist = {k: v for k, v in zip(['dw_ijlk', 'hcw_ijlk', 'cw_ijlk'],
                                                      self.windFarmModel.site.distance(WD_ilk=self.WD.ilk(),
                                                                                       wd_l=self.wd.values))}
@@ -801,6 +811,12 @@ class SimulationResult(xr.Dataset):
                 sim_res[k] = v
 
         return sim_res
+
+    def sel(self, indexers=None, method=None, tolerance=None, drop=False, **indexers_kwargs):
+        res = xr.Dataset.sel(self, indexers=indexers, method=method, tolerance=tolerance, drop=drop, **indexers_kwargs)
+        for n in self.__slots__:
+            setattr(res, n, getattr(self, n, None))
+        return res
 
 
 def main():

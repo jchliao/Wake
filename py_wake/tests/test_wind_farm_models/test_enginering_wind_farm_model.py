@@ -8,33 +8,39 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from py_wake import NOJ, examples
 from py_wake import np
-from py_wake.deficit_models.fuga import FugaDeficit
+from py_wake.deficit_models.fuga import FugaDeficit, FugaMultiLUTDeficit, FugaYawDeficit
+from py_wake.deficit_models.gaussian import BastankhahGaussianDeficit
 from py_wake.deficit_models.gaussian import IEA37SimpleBastankhahGaussianDeficit, BastankhahGaussian
 from py_wake.deficit_models.no_wake import NoWakeDeficit
 from py_wake.deficit_models.noj import NOJDeficit
-from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit
+from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit, SelfSimilarityDeficit2020
+from py_wake.deficit_models.utils import ct2a_mom1d
 from py_wake.deflection_models.jimenez import JimenezWakeDeflection
 from py_wake.examples.data.hornsrev1 import HornsrevV80, Hornsrev1Site, wt_x, wt_y, V80
 from py_wake.examples.data.iea37._iea37 import IEA37_WindTurbines, IEA37Site
-from py_wake.flow_map import HorizontalGrid
+from py_wake.flow_map import HorizontalGrid, XYGrid
 from py_wake.literature.iea37_case_study1 import IEA37CaseStudy1
 from py_wake.rotor_avg_models.rotor_avg_model import CGIRotorAvg
 from py_wake.site._site import UniformSite
 from py_wake.superposition_models import LinearSum
 from py_wake.superposition_models import SquaredSum, WeightedSum
 from py_wake.tests import npt
-from py_wake.turbulence_models.stf import STF2005TurbulenceModel
+from py_wake.turbulence_models.stf import STF2005TurbulenceModel, STF2017TurbulenceModel
 from py_wake.utils.gradients import autograd, cs, fd, plot_gradients
 from py_wake.utils.model_utils import get_models
 from py_wake.utils.profiling import profileit
-from py_wake.wind_farm_models.engineering_models import All2AllIterative, PropagateDownwind
+from py_wake.wind_farm_models.engineering_models import All2AllIterative, PropagateDownwind, EngineeringWindFarmModel, PropagateUpDownIterative
 from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
 from py_wake.wind_turbines import WindTurbines
 from py_wake.wind_turbines._wind_turbines import WindTurbine
 from py_wake.wind_turbines.power_ct_functions import PowerCtFunctionList, PowerCtTabular, PowerCtFunctions
-
 import xarray as xr
-from py_wake.deficit_models.utils import ct2a_mom1d
+from py_wake.deficit_models.deficit_model import WakeDeficitModel, BlockageDeficitModel
+from py_wake.deficit_models.hybridinduction import HybridInduction
+from py_wake.deficit_models.vortexdipole import VortexDipole
+from py_wake.deficit_models.rankinehalfbody import RankineHalfBody
+from py_wake.deficit_models.rathmann import Rathmann, RathmannScaled
+from py_wake.deficit_models.vortexcylinder import VortexCylinder
 
 
 WindFarmModel.verbose = False
@@ -503,7 +509,9 @@ def test_compare_wfm():
     x, y = w.site.initial_position.T
 
     res = []
-    for cls in get_models(WindFarmModel):
+    for cls in get_models(EngineeringWindFarmModel):
+        if cls == PropagateUpDownIterative:
+            continue
         wfm = cls(w.site, w.windTurbines, w.wake_deficitModel, w.superpositionModel)
         res.append(wfm(x, y).aep().sum().item())
     npt.assert_allclose(res, res[0])
@@ -513,3 +521,96 @@ def test_check_input():
     wfm = IEA37CaseStudy1(16, deflectionModel=JimenezWakeDeflection())
     with pytest.raises(ValueError, match="'tilt' needed by JimenezWakeDeflection is missing"):
         wfm([0], [0], yaw=0)
+
+
+def test_PropagateUpDownIterative():
+    use_effective_ws = True
+    kwargs = dict(site=UniformSite(), windTurbines=V80(),
+                  wake_deficitModel=BastankhahGaussianDeficit(use_effective_ws=use_effective_ws),
+                  blockage_deficitModel=SelfSimilarityDeficit(use_effective_ws=use_effective_ws),
+                  turbulenceModel=STF2017TurbulenceModel())
+    pudi = PropagateUpDownIterative(**kwargs)
+    all2all = All2AllIterative(**kwargs)
+
+    x = np.array([0, 400, 800, 800])
+    y = [0, 0, 100, -200]
+    npt.assert_array_almost_equal(pudi(x, y, wd=270).WS_eff, all2all(x, y, wd=270).WS_eff, 5)
+
+    grid = XYGrid(x=np.linspace(-100, 900, 10), y=[0, -100])
+    if 0:
+        for wfm in [pudi, all2all]:
+            plt.figure()
+            sim_res = wfm(x, y, wd=270)
+            sim_res.flow_map().plot_wake_map()
+            fm = sim_res.flow_map(grid)
+            for x_, y_ in zip(fm.X, fm.Y):
+                plt.plot(x_, y_, '.-')
+        plt.show()
+
+    sim_res_pudi, sim_res_all2all = pudi(x, y, wd=270), all2all(x, y, wd=270)
+    for n in sim_res_pudi:
+        npt.assert_allclose(sim_res_pudi[n], sim_res_all2all[n], rtol=1e-6)
+    fm_pudi, fm_all2all = sim_res_pudi.flow_map(grid), sim_res_all2all.flow_map(grid)
+    npt.assert_array_almost_equal(fm_pudi.WS_eff.squeeze(),
+                                  fm_all2all.WS_eff.squeeze())
+    npt.assert_array_almost_equal(fm_pudi.TI_eff.squeeze(),
+                                  fm_all2all.TI_eff.squeeze())
+
+
+@pytest.mark.parametrize('wake_deficitModel', get_models(WakeDeficitModel))
+def test_PropagateUpDownIterative_wake_deficitModels(wake_deficitModel):
+    if wake_deficitModel in [NOJDeficit, FugaDeficit, FugaMultiLUTDeficit,
+                             FugaYawDeficit, IEA37SimpleBastankhahGaussianDeficit]:
+        with pytest.raises(AssertionError, match="PropagateUpDownIterative requires a wake deficit model that scales with the effective wind speed. For most models this can be achieved by setting the argument use_effective_ws=True"):
+            PropagateUpDownIterative(site=UniformSite(),
+                                     windTurbines=V80(),
+                                     wake_deficitModel=wake_deficitModel(),
+                                     turbulenceModel=STF2017TurbulenceModel())
+        return
+    pudi = PropagateUpDownIterative(site=UniformSite(),
+                                    windTurbines=V80(),
+                                    wake_deficitModel=wake_deficitModel(use_effective_ws=True),
+                                    blockage_deficitModel=SelfSimilarityDeficit(use_effective_ws=True),
+                                    turbulenceModel=STF2017TurbulenceModel())
+    all2all = All2AllIterative(site=UniformSite(), windTurbines=V80(),
+                               wake_deficitModel=wake_deficitModel(use_effective_ws=True),
+                               blockage_deficitModel=SelfSimilarityDeficit(use_effective_ws=True),
+                               turbulenceModel=STF2017TurbulenceModel())
+
+    x = np.array([0, 400, 800, 800])
+    y = [0, 0, 100, -200]
+    npt.assert_array_almost_equal(pudi(x, y, wd=270).WS_eff, all2all(x, y, wd=270).WS_eff, 5)
+
+
+@pytest.mark.parametrize('blockage_deficitModel', get_models(BlockageDeficitModel))
+def test_PropagateUpDownIterative_blockage_deficitModels(blockage_deficitModel):
+    if blockage_deficitModel in [FugaDeficit, FugaMultiLUTDeficit, FugaYawDeficit]:
+
+        with pytest.raises(AssertionError, match="PropagateUpDownIterative only works with blockage deficit models that scales with the effective wind speed. For most models this can be achieved by setting the argument use_effective_ws=True"):
+            PropagateUpDownIterative(site=UniformSite(),
+                                     windTurbines=V80(),
+                                     wake_deficitModel=NoWakeDeficit(),
+                                     blockage_deficitModel=blockage_deficitModel(),
+                                     turbulenceModel=STF2017TurbulenceModel())
+        return
+    if blockage_deficitModel is None:
+        bm = blockage_deficitModel
+    else:
+        bm = blockage_deficitModel(use_effective_ws=True)
+    pudi = PropagateUpDownIterative(site=UniformSite(),
+                                    windTurbines=V80(),
+                                    wake_deficitModel=BastankhahGaussianDeficit(use_effective_ws=True),
+                                    blockage_deficitModel=bm,
+                                    turbulenceModel=STF2017TurbulenceModel())
+    all2all = All2AllIterative(site=UniformSite(), windTurbines=V80(),
+                               wake_deficitModel=BastankhahGaussianDeficit(use_effective_ws=True),
+                               blockage_deficitModel=bm,
+                               turbulenceModel=STF2017TurbulenceModel())
+
+    x = np.array([0, 400, 800, 800])
+    y = [0, 0, 100, -200]
+    atol = 1e-5
+    if blockage_deficitModel in [HybridInduction, VortexDipole,
+                                 RankineHalfBody, Rathmann, RathmannScaled, VortexCylinder]:
+        atol = 0.01
+    npt.assert_allclose(pudi(x, y, wd=270).WS_eff, all2all(x, y, wd=270).WS_eff, atol=atol)

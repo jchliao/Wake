@@ -6,6 +6,7 @@ from numpy import newaxis as na
 from py_wake.site._site import Site
 import warnings
 from py_wake.utils.grid_interpolator import GridInterpolator
+import py_wake
 
 
 class Model():
@@ -83,8 +84,9 @@ class XRLUTModel(Model):
 
 class DeprecatedModel():
     def __init__(self, new_model):
-        warnings.warn(f"""{self.__module__}.{self.__class__.__name__} is deprecated. Use {new_model} instead""",
-                      DeprecationWarning, stacklevel=2)
+        warnings.warn(
+            f"""The {self.__class__.__name__} model is not representative of the setup used in the literature. For this, use {new_model} instead""",
+            stacklevel=2)
 
 
 class ModelMethodWrapper():
@@ -136,6 +138,7 @@ def get_exclude_dict():
     from py_wake.deficit_models.deficit_model import XRLUTDeficitModel
     from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, NodeRotorAvgModel
     from py_wake.wind_farm_models.engineering_models import EngineeringWindFarmModel, PropagateDownwind
+    from py_wake.deflection_models.deflection_model import DeflectionIntegrator
 
     from py_wake.superposition_models import LinearSum
     from py_wake.deficit_models.noj import NOJDeficit
@@ -144,13 +147,14 @@ def get_exclude_dict():
     from py_wake.site.jit_streamline_distance import JITStreamlineDistance
     return {
         "WindFarmModel": ([EngineeringWindFarmModel], [], PropagateDownwind),
+        "EngineeringWindFarmModel": ([], [], PropagateDownwind),
         "DeficitModel": ([ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel, XRLUTDeficitModel],
                          [RotorAvgModel], NOJDeficit),
         "WakeDeficitModel": ([ConvectionDeficitModel, XRLUTDeficitModel], [RotorAvgModel], NOJDeficit),
         "RotorAvgModel": ([NodeRotorAvgModel], [], None),
         "SuperpositionModel": ([], [], LinearSum),
         "BlockageDeficitModel": ([XRLUTDeficitModel], [], None),
-        "DeflectionModel": ([], [], None),
+        "DeflectionModel": ([DeflectionIntegrator], [], None),
         "TurbulenceModel": ([XRLUTTurbulenceModel], [], None),
         "AddedTurbulenceSuperpositionModel": ([], [], None),
         "GroundModel": ([], [], NoGround),
@@ -164,7 +168,7 @@ def cls_in(A, cls_lst):
     return str(A) in map(str, cls_lst)
 
 
-def get_models(base_class, exclude_None=False):
+def get_models(base_class, exclude_None=False, include_dirs=[]):
     if base_class is Site:
         from py_wake.examples.data.iea37._iea37 import IEA37Site
         from py_wake.examples.data.hornsrev1 import Hornsrev1Site
@@ -174,10 +178,15 @@ def get_models(base_class, exclude_None=False):
 
     model_lst = []
     base_class_module = inspect.getmodule(base_class)
-    for loader, module_name, is_pkg in pkgutil.walk_packages([os.path.dirname(base_class_module.__file__)]):
+    for loader, module_name, is_pkg in pkgutil.walk_packages(
+            [os.path.dirname(base_class_module.__file__)] + include_dirs):
         if 'test' in module_name:
             continue
-        module_name = base_class_module.__package__ + '.' + module_name
+        parent_module = os.path.relpath(loader.path, os.path.dirname(
+            py_wake.__file__) + "/../").replace("\\", '.').replace("/", '.')
+        if parent_module.startswith("..."):  # pragma: no cover
+            continue
+        module_name = parent_module + '.' + module_name
         import importlib
         try:
             _module = importlib.import_module(module_name)
@@ -243,8 +252,8 @@ def get_signature(cls, kwargs={}, indent_level=0):
 def get_model_input(wfm, x, y, ws=10, wd=270, **kwargs):
     ws, wd = [np.atleast_1d(v) for v in [ws, wd]]
     x, y = map(np.asarray, [x, y])
-    wfm.site.distance.setup(src_x_ilk=[[[0]]], src_y_ilk=[[[0]]], src_h_ilk=[[[0]]],
-                            dst_xyh_j=(x, y, x * 0))
+    wfm.site.distance.setup(src_x_ilk=[[[0]]], src_y_ilk=[[[0]]], src_h_ilk=[[[0]]], src_z_ilk=[[[0]]],
+                            dst_xyhz_j=(x, y, x * 0, x * 0))
     dw_ijlk, hcw_ijlk, dh_ijlk = wfm.site.distance(wd_l=wd)
     sim_res = wfm([0], [0], ws=ws, wd=wd, **kwargs)
 

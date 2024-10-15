@@ -6,7 +6,8 @@ from py_wake.deficit_models.deficit_model import WakeDeficitModel, BlockageDefic
 from py_wake.deficit_models.fuga import FugaDeficit, Fuga
 from py_wake.deficit_models.gaussian import BastankhahGaussianDeficit, IEA37SimpleBastankhahGaussianDeficit,\
     ZongGaussianDeficit, NiayifarGaussianDeficit, BastankhahGaussian, ZongGaussian,\
-    NiayifarGaussian, CarbajofuertesGaussianDeficit, TurboGaussianDeficit, IEA37SimpleBastankhahGaussian
+    NiayifarGaussian, CarbajofuertesGaussianDeficit, TurboGaussianDeficit, IEA37SimpleBastankhahGaussian,\
+    BlondelSuperGaussianDeficit2020, BlondelSuperGaussianDeficit2023
 from py_wake.deficit_models.gcl import GCLDeficit, GCL, GCLLocal
 from py_wake.deficit_models.noj import NOJDeficit, NOJ, NOJLocalDeficit, NOJLocal, TurboNOJDeficit
 from py_wake.deficit_models import VortexDipole
@@ -86,15 +87,25 @@ class GCLLocalDeficit(GCLDeficit):
                               14807.66824, 32535.89096, 69640.3283, 18031.93957, 12149.88163,
                               7752.15401])),
         (CarbajofuertesGaussianDeficit(ct2a=ct2a_mom1d),
-         (362232.9643785641, [9140.59, 8399.80837, 11382.50882, 14053.32754, 20625.5118,
-                              25374.06361, 39250.03042, 42699.02591, 23034.28679, 13479.45387,
-                              14791.05027, 32446.01148, 69635.02796, 17982.12684, 12136.24637,
-                              7803.89434])),
+         (352354.8742100223, [8832.53107, 8111.89563, 11297.1665, 13872.13038, 19672.92342,
+                              25046.90207, 38955.74655, 41235.46947, 22257.97829, 12945.13725,
+                              14736.20095, 32200.78736, 65757.99084, 17846.2195, 12091.2418,
+                              7494.55314])),
         (TurboGaussianDeficit(ct2a=ct2a_mom1d, rotorAvgModel=None),
          (333612.8032572539, [7696.10577, 7913.67274, 11102.28219, 13503.62483, 17184.49031,
                               24381.54484, 38283.7317, 40227.83645, 19394.18655, 12536.27008,
                               14613.38763, 31681.28939, 58287.76333, 17558.30497, 11990.4719,
                               7257.84057])),
+        (BlondelSuperGaussianDeficit2020(),
+         (338236.360935599, [8184.10433669, 7688.07418809, 11210.94605493, 13517.06684326,
+                             18220.2151193, 24405.81513366, 38658.43467216, 39081.04378946,
+                             20623.94292847, 12206.04086561, 14690.26714648, 31821.77172395,
+                             61172.26772292, 17636.16264219, 12053.55253044, 7066.65523799])),
+        (BlondelSuperGaussianDeficit2023(),
+         (355892.77826332045, [8979.31725425, 8180.44857196, 11292.09175721, 13964.6406542,
+                               20066.69629875, 25213.93451452, 38938.24743865, 41583.94690748,
+                               22627.8794807, 12933.21646472, 14824.4675625, 32363.56815599,
+                               67336.57050905, 17936.43536356, 12163.66569231, 7487.65163747]))
     ])
 def test_IEA37_ex16(deficitModel, aep_ref):
     site = IEA37Site(16)
@@ -123,7 +134,7 @@ def test_huge_distance(deficitModel):
            "FugaYawDeficit": 9.8,
            "FugaMultiLUTDeficit": 9.8,
            "BastankhahGaussianDeficit": 9.79916,
-           "CarbajofuertesGaussianDeficit": 9.798729,
+           "CarbajofuertesGaussianDeficit": 9.798723,
            "IEA37SimpleBastankhahGaussianDeficit": 9.799151,
            "NiayifarGaussianDeficit": 9.799162,
            "TurboGaussianDeficit": 9.67046,
@@ -131,7 +142,9 @@ def test_huge_distance(deficitModel):
            "GCLDeficit": 9.728704,
            "NoWakeDeficit": 9.8,
            "NOJLocalDeficit": 9.797536,
-           "TurboNOJDeficit": 9.795322, }
+           "TurboNOJDeficit": 9.795322,
+           "BlondelSuperGaussianDeficit2020": 9.79177032,
+           "BlondelSuperGaussianDeficit2023": 9.7990636, }
     site = IEA37Site(16)
 
     windTurbines = IEA37_WindTurbines()
@@ -149,13 +162,13 @@ def test_huge_distance_blockage(deficitModel):
     ref = {"FugaDeficit": 9.8,
            "FugaYawDeficit": 9.8,
            "FugaMultiLUTDeficit": 9.8,
-           "HybridInduction": 9.799999,
-           "SelfSimilarityDeficit2020": 9.799999,
-           "VortexDipole": 9.799999,
+           "HybridInduction": 9.800001,
+           "SelfSimilarityDeficit2020": 9.800001,
+           "VortexDipole": 9.800001,
            "RankineHalfBody": 9.799999,
-           "Rathmann": 9.799999,
-           "RathmannScaled": 9.799999,
-           "SelfSimilarityDeficit": 9.799999,
+           "Rathmann": 9.800001,
+           "RathmannScaled": 9.800001,
+           "SelfSimilarityDeficit": 9.800001,
            "VortexCylinder": 9.799999, }
     site = IEA37Site(16)
 
@@ -193,7 +206,7 @@ def test_huge_distance_blockage(deficitModel):
      (NiayifarGaussianDeficit(ct2a=ct2a_mom1d),
       [0.18, 3.6, 7.27, 8.32, 7.61, 6.64, 5.97, 6.04, 6.8, 7.69, 8.08, 7.87, 7.59, 7.46, 7.56, 7.84, 8.19]),
      (CarbajofuertesGaussianDeficit(ct2a=ct2a_mom1d),
-      [6.49, 7.16, 8.08, 8.3, 7.68, 6.9, 6.37, 6.42, 7.02, 7.74, 8.06, 7.86, 7.57, 7.44, 7.54, 7.83, 8.19]),
+      [0.17, 3.48, 7.15, 8.32, 7.54, 6.37, 5.52, 5.61, 6.57, 7.66, 8.06, 7.71, 7.29, 7.1, 7.24, 7.65, 8.13]),
      (TurboGaussianDeficit(ct2a=ct2a_mom1d),
       [3.27, 4.83, 7., 8.14, 7.54, 6.37, 5.52, 5.61, 6.57, 7.69, 8.02, 7.31, 6.43, 6., 6.32, 7.18, 8.05]),
      ])
@@ -240,12 +253,12 @@ def test_deficitModel_wake_map(deficitModel, ref):
         (TurboNOJDeficit(), [99.024477, 61.553917, 123.107833, 92.439673, 97.034049]),
         (BastankhahGaussianDeficit(), [83.336286, 57.895893, 115.791786, 75.266662, 83.336286]),
         (IEA37SimpleBastankhahGaussianDeficit(), [103.166178, 67.810839, 135.621678, 103.166178, 103.166178]),
-        (FugaDeficit(LUT_path=tfp + 'fuga/2MW/Z0=0.00408599Zi=00400Zeta0=0.00E+00.nc'), [100, 50, 100, 100, 100]),
+        (FugaDeficit(LUT_path=tfp + 'fuga/2MW/Z0=0.00408599Zi=00400Zeta0=0.00E+00.nc'), [90., 90., 115., 90., 90.]),
         (GCLDeficit(), [156.949964, 97.763333, 195.526667, 113.225695, 111.340236]),
         (GCLLocalDeficit(), [156.949964, 97.763333, 195.526667, 113.225695, 111.340236]),
         (ZongGaussianDeficit(eps_coeff=0.35), [91.15734, 66.228381, 132.456762, 94.90156, 79.198215]),
         (NiayifarGaussianDeficit(), [92.880786, 67.440393, 134.880786, 84.811162, 73.880786]),
-        (CarbajofuertesGaussianDeficit(), [102.914211, 68.866465, 137.866624, 102.914211, 85.457105]),
+        (CarbajofuertesGaussianDeficit(), [89.63, 62.315, 124.63, 89.63, 78.815]),
         (TurboGaussianDeficit(), [76.674176, 41.548202, 83.096405, 64.831198, 76.143396]),
     ])
 def test_wake_radius(deficitModel, wake_radius_ref):
@@ -400,9 +413,9 @@ def test_deficitModel_wake_map_convection(deficitModel, ref):
 
 @pytest.mark.parametrize(
     'deficitModel,ref',
-    # test that the result is equal to last run (no evidens that  these number are correct)
+    # test that the result is equal to last run (no evidence that  these number are correct)
     [(ZongGaussianDeficit(ct2a=ct2a_mom1d, eps_coeff=0.35),
-      [6.34, 7.05, 8.18, 8.25, 7.49, 6.2, 5.2, 5.26, 6.37, 7.33, 7.7, 7.54, 7.34, 7.18, 7.32, 7.7, 8.16])
+      [6.34, 7.05, 7.9, 8.23, 7.48, 6.2, 5.2, 5.26, 6.37, 7.31, 7.7, 7.54, 7.34, 7.18, 7.32, 7.7, 8.16])
      ])
 def test_deficitModel_wake_map_convection_all2all(deficitModel, ref):
     site = IEA37Site(16)
@@ -576,9 +589,10 @@ def test_flow_map_symmetry(deficitModel):
 
     if 0:
         ax1, ax2 = plt.subplots(2)[1]
-        ws.plot(ax=ax1, label=deficitModel.__name__)
+        plt.suptitle(deficitModel.__name__)
+        ws.plot(marker='.', ax=ax1, label=deficitModel.__name__)
         ax1.legend()
-        ws_center.plot(ax=ax2)
+        ws_center.plot(marker='.', ax=ax2)
         plt.show()
     npt.assert_array_almost_equal(ws[:10], ws[10:][::-1])
     if deficitModel is not NoWakeDeficit:

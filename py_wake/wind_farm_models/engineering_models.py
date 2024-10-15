@@ -1,20 +1,20 @@
 from abc import abstractmethod
 from numpy import newaxis as na
 from py_wake import np
-from py_wake.superposition_models import SuperpositionModel, LinearSum, WeightedSum
+from py_wake.superposition_models import SuperpositionModel, LinearSum, WeightedSum, CumulativeWakeSum
 from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
 from py_wake.deflection_models.deflection_model import DeflectionModel
 from py_wake.utils.gradients import cabs
-from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, RotorCenter
+from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, RotorCenter, NodeRotorAvgModel
 from py_wake.turbulence_models.turbulence_model import TurbulenceModel
 from py_wake.deficit_models.deficit_model import ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel
 from tqdm import tqdm
 from py_wake.wind_turbines._wind_turbines import WindTurbines
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.functions import mean_deg
 from py_wake.utils.gradients import hypot
 import warnings
 from py_wake.input_modifier_models.input_modifier_model import InputModifierModel
+from py_wake.deficit_models.no_wake import NoWakeDeficit
 
 
 class EngineeringWindFarmModel(WindFarmModel):
@@ -64,10 +64,11 @@ class EngineeringWindFarmModel(WindFarmModel):
             setattr(self, name, model)
         self.inputModifierModels = inputModifierModels
 
-        if isinstance(superpositionModel, WeightedSum):
+        if isinstance(superpositionModel, (WeightedSum, CumulativeWakeSum)):
             assert isinstance(wake_deficitModel, ConvectionDeficitModel)
-            assert rotorAvgModel is None or isinstance(rotorAvgModel, RotorCenter), \
-                "WeightedSum only works with RotorCenter"
+            wake_rotorAvgModel = rotorAvgModel or self.wake_deficitModel.rotorAvgModel
+            assert wake_rotorAvgModel is None or isinstance(wake_rotorAvgModel, NodeRotorAvgModel), \
+                "WeightedSum and CumulativeWakeSum only works with NodeRotorAvgModel-based rotor average models"
         # TI_eff requires a turbulence model
         assert 'TI_eff_ilk' not in wake_deficitModel.args4deficit or turbulenceModel
         self.wake_deficitModel = wake_deficitModel
@@ -140,7 +141,8 @@ class EngineeringWindFarmModel(WindFarmModel):
             deficit *= (dw_ijlk > rotor_pos)
             blockage = None
         elif (self.blockage_deficitModel != self.wake_deficitModel):
-            blockage = self.blockage_deficitModel.calc_blockage_deficit(dw_ijlk=dw_ijlk, **kwargs)
+            blockage = self.blockage_deficitModel.calc_blockage_deficit(
+                dw_ijlk=dw_ijlk, WS_ref_ilk=kwargs[self.blockage_deficitModel.WS_key], **kwargs)
             deficit *= (dw_ijlk > rotor_pos)
         else:
             # Same model for both wake and blockage
@@ -202,11 +204,24 @@ class EngineeringWindFarmModel(WindFarmModel):
 
         ri, oi = self.windTurbines.function_inputs
 
+        kwargs.update({'WD_ilk': lw.WD_ilk,
+                       'WS_ilk': lw.WS_ilk,
+                       'WS_eff_ilk': WS_eff_ilk,
+                       'D_i': D_i,
+                       'I': I, 'L': L, 'K': K,
+                       **{k + '_ilk': self.site.interp(self.site.ds[k], lw) for k in ri + oi if k in self.site.ds},
+                       })
+        if hasattr(lw, 'TI_ilk'):
+            kwargs['TI_ilk'] = lw.TI_ilk
+            kwargs['TI_eff_ilk'] = lw.TI_ilk + 0.  # autograd-friendly copy
+
+        self._check_input(kwargs)
+
         if n_cpu != 1 or wd_chunks or ws_chunks > 1:
             # parallel execution
             map_func, arg_lst, wd_chunks, ws_chunks = self._multiprocessing_chunks(
                 n_cpu=n_cpu, wd_chunks=wd_chunks, ws_chunks=ws_chunks,
-                WS_eff_ilk=WS_eff_ilk, **kwargs)
+                **kwargs)
 
             WS_eff_ilk, TI_eff_ilk, power_ilk, ct_ilk, _, kwargs = list(
                 zip(*map_func(self._calc_wt_interaction_args, arg_lst)))
@@ -224,21 +239,9 @@ class EngineeringWindFarmModel(WindFarmModel):
                      {'type_i': kwargs[0]['type_i'],
                       **{k: concatenate([wt_i[k] for wt_i in kwargs]) for k in kwargs[0] if k.endswith('_ilk')}}])
 
-        kwargs.update({'WD_ilk': lw.WD_ilk,
-                       'WS_ilk': lw.WS_ilk,
-                       'WS_eff_ilk': WS_eff_ilk,
-                       'D_i': D_i,
-                       'I': I, 'L': L, 'K': K,
-                       **{k + '_ilk': self.site.interp(self.site.ds[k], lw) for k in ri + oi if k in self.site.ds},
-                       })
-        if hasattr(lw, 'TI_ilk'):
-            kwargs['TI_ilk'] = lw.TI_ilk
-            kwargs['TI_eff_ilk'] = lw.TI_ilk + 0.  # autograd-friendly copy
-
-        self._check_input(kwargs)
-
         # Calculate down-wind and cross-wind distances
-        self.site.distance.setup(kwargs['x_ilk'], kwargs['y_ilk'], kwargs['h_ilk'])
+        z_ilk = self.site.elevation(kwargs['x_ilk'], kwargs['y_ilk'])
+        self.site.distance.setup(kwargs['x_ilk'], kwargs['y_ilk'], kwargs['h_ilk'], z_ilk)
 
         WS_eff_ilk, TI_eff_ilk, ct_ilk, kwargs = self._calc_wt_interaction(**kwargs)
 
@@ -275,15 +278,18 @@ class EngineeringWindFarmModel(WindFarmModel):
             'IJLK': lambda l=slice(None), I=I, J=J, L=L, K=K: (I, J, len(np.arange(L)[l]), K)})
         for k in ['WS', 'WD', 'TI']:
             if k in sim_res_data:
-                if 'wt' not in sim_res_data[k].dims and 'i' not in sim_res_data[k].dims:
-                    lw_j.add_ilk(k + "_ilk", sim_res_data[k])
-                elif k + '_ilk' in sim_res_data.localWind.overwritten:
-                    warnings.warn(
-                        f"The WT dependent {k} that was provided for the simulation is not available at the flow map points and therefore ignored")
+                if k + '_ilk' in sim_res_data.localWind.overwritten:
+                    if 'wt' not in sim_res_data[k].dims and 'i' not in sim_res_data[k].dims:
+                        lw_j.add_ilk(k + "_ilk", sim_res_data[k])
+                    else:
+                        warnings.warn(
+                            f"The WT dependent {k} that was provided for the simulation is not available at the flow map points and therefore ignored")
         return map_arg_funcs, lw_j, wd, WD_il
 
     def _get_flow_l(self, model_kwargs, l, wt_x_ilk, wt_y_ilk, wt_h_ilk, lw_j, wd, WD_ilk):
-        self.site.distance.setup(wt_x_ilk, wt_y_ilk, wt_h_ilk, (lw_j.x, lw_j.y, lw_j.h))
+        wt_z_ilk = self.site.elevation(wt_x_ilk, wt_y_ilk)
+        z_j = self.site.elevation(lw_j.x, lw_j.y)
+        self.site.distance.setup(wt_x_ilk, wt_y_ilk, wt_h_ilk, wt_z_ilk, (lw_j.x, lw_j.y, lw_j.h, z_j))
         dw_ijlk, hcw_ijlk, dh_ijlk = self.site.distance(wd_l=wd, WD_ilk=WD_ilk)
 
         WS_jlk = lw_j.WS_ilk[:, [l, slice(0, 1)][lw_j.WS_ilk.shape[1] == 1]]
@@ -310,28 +316,49 @@ class EngineeringWindFarmModel(WindFarmModel):
             model_kwargs['wake_radius_ijl'] = self.wake_deficitModel.wake_radius(**model_kwargs)[..., 0]
         if 'z_ijlk' in self.args4all:
             model_kwargs['z_ijlk'] = wt_h_ilk[:, na] + dh_ijlk
+        if 'WS_jlk' in self.args4all:
+            model_kwargs['WS_jlk'] = WS_jlk
 
-        if isinstance(self.superpositionModel, WeightedSum):
+        # ===============================================================================================================
+        # Calculate deficit
+        # ===============================================================================================================
+        if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
             deficit_ijlk, uc_ijlk, sigma_sqr_ijlk, blockage_ijlk = self._calc_deficit_convection(**model_kwargs)
         else:
             deficit_ijlk, blockage_ijlk = self._calc_deficit(**model_kwargs)
 
+        # ===============================================================================================================
+        # Calculate added Turbulence
+        # ===============================================================================================================
         if self.turbulenceModel:
             add_turb_ijlk = self.turbulenceModel.calc_added_turbulence(**model_kwargs)
 
-        if isinstance(self.superpositionModel, WeightedSum):
-            cw_ijlk = hypot(dh_ijlk, hcw_ijlk)
-            WS_eff_jlk = WS_jlk - self.superpositionModel(WS_jlk, deficit_ijlk, uc_ijlk,
-                                                          sigma_sqr_ijlk, cw_ijlk, hcw_ijlk, dh_ijlk)
-            if self.blockage_deficitModel:
-                blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or LinearSum()
-                WS_eff_jlk -= blockage_superpositionModel(blockage_ijlk)
-        else:
-            WS_eff_jlk = WS_jlk - self.superpositionModel(deficit_ijlk)
-            if self.blockage_deficitModel:
-                blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or self.superpositionModel
-                WS_eff_jlk -= blockage_superpositionModel(blockage_ijlk)
+        # ===============================================================================================================
+        # Sum up deficits
+        # ===============================================================================================================
+        sp_kwargs = dict(deficit_jxxx=deficit_ijlk)
+        if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
+            if isinstance(self.superpositionModel, WeightedSum):
+                sp_kwargs.update({'WS_xxx': WS_jlk, 'convection_velocity_jxxx': uc_ijlk})
+            else:
+                sp_kwargs.update({'WS0_xxx': model_kwargs['WS_ilk'] * np.ones_like(model_kwargs['WS_eff_ilk']),
+                                  'WS_eff_xxx': model_kwargs['WS_eff_ilk'], 'ct_xxx': model_kwargs['ct_ilk'],
+                                  'D_xx': model_kwargs['D_src_il']})
+                sigma_sqr_ijlk = sigma_sqr_ijlk * (dw_ijlk > 1e-10)
+            sp_kwargs.update(dict(sigma_sqr_jxxx=sigma_sqr_ijlk, cw_jxxx=model_kwargs['cw_ijlk'],
+                                  hcw_jxxx=hcw_ijlk, dh_jxxx=dh_ijlk))
 
+        WS_eff_jlk = WS_jlk - self.superpositionModel.superpose_deficit(**sp_kwargs)
+        if self.blockage_deficitModel:
+            if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
+                blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or LinearSum()
+            else:
+                blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or self.superpositionModel
+            WS_eff_jlk -= blockage_superpositionModel(blockage_ijlk)
+
+        # ===============================================================================================================
+        # Sum up added Turbulence
+        # ===============================================================================================================
         if self.turbulenceModel:
             TI_eff_jlk = self.turbulenceModel.calc_effective_TI(TI_jlk, add_turb_ijlk)
         else:
@@ -358,7 +385,7 @@ class EngineeringWindFarmModel(WindFarmModel):
                     np.broadcast_to(lw_j.TI_ilk, (len(x_j), L, K)).astype(float))
 
         size_gb = I * J * L * K * 8 / 1024**3
-        wd_chunks = np.minimum(np.maximum(int(size_gb // 1), 1), L)
+        wd_chunks = int(np.minimum(np.maximum(int(size_gb // 1), 1), L))
         wd_i = np.round(np.linspace(0, L, wd_chunks + 1)).astype(int)
         l_iter = tqdm([slice(i0, i1) for i0, i1 in zip(wd_i[:-1], wd_i[1:])], disable=L <= 1 or not self.verbose,
                       desc='Calculate flow map', unit='wd')
@@ -405,15 +432,15 @@ class EngineeringWindFarmModel(WindFarmModel):
                 raise ValueError(f"WindFarmModel an got unexpected keyword argument: '{n}'")
 
 
-class PropagateDownwind(EngineeringWindFarmModel):
+class PropagateUpDownIterative(EngineeringWindFarmModel):
     """Downstream wake deficits calculated and propagated in downstream direction.
-    Very fast, but ignoring blockage effects
     """
 
     def __init__(self, site, windTurbines, wake_deficitModel,
                  superpositionModel=LinearSum(),
+                 blockage_deficitModel=None,
                  deflectionModel=None, turbulenceModel=None, rotorAvgModel=None,
-                 inputModifierModels=[]):
+                 inputModifierModels=[], convergence_tolerance=1e-6):
         """Initialize flow model
 
         Parameters
@@ -436,13 +463,69 @@ class PropagateDownwind(EngineeringWindFarmModel):
             Model describing the amount of added turbulence in the wake
         """
         EngineeringWindFarmModel.__init__(self, site, windTurbines, wake_deficitModel, superpositionModel, rotorAvgModel,
-                                          blockage_deficitModel=None, deflectionModel=deflectionModel,
+                                          blockage_deficitModel=blockage_deficitModel, deflectionModel=deflectionModel,
                                           turbulenceModel=turbulenceModel, inputModifierModels=inputModifierModels)
+        msg = 'PropagateUpDownIterative requires a wake deficit model that scales with the effective wind speed. For most models this can be achieved by setting the argument use_effective_ws=True'
+        assert isinstance(wake_deficitModel, NoWakeDeficit) or wake_deficitModel.WS_key == 'WS_eff_ilk', msg
+        msg = "PropagateUpDownIterative only works with blockage deficit models that scales with the effective wind speed. For most models this can be achieved by setting the argument use_effective_ws=True"
+        assert blockage_deficitModel is None or blockage_deficitModel.WS_key == 'WS_eff_ilk', msg
+        self.convergence_tolerance = convergence_tolerance
 
-    def _calc_wt_interaction(self, wd,
-                             WS_eff_ilk, TI_eff_ilk,
-                             D_i,
-                             I, L, K, **kwargs):
+    def _calc_wt_interaction(self, wd, WS_eff_ilk,
+                             **kwargs):
+        WS_ilk = kwargs.pop('WS_ilk')
+        blockage_deficit = WS_ilk * 0.
+        I = kwargs['I']
+        dw_order_indices_ld = self.site.distance.dw_order_indices(wd)[:, 0]
+
+        if self.blockage_deficitModel:
+            # use linear sum as default blockage superpositionModel
+            alt_model = [self.superpositionModel, LinearSum()][isinstance(
+                self.superpositionModel, (WeightedSum, CumulativeWakeSum))]
+            self.blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or alt_model
+
+        WS_eff_ilk_last = WS_ilk
+        for j in tqdm(range(I), disable=I <= 1 or not self.verbose, desc="Calculate flow interaction", unit="wt"):
+            # wake deficit
+            self.direction = 'down'
+            WS_eff_wake_ilk, TI_eff_ilk, ct_ilk, res_kwargs = self._propagate_deficit(
+                wd, dw_order_indices_ld,
+                WS_ilk - blockage_deficit, **kwargs)
+            wake_deficit = (WS_ilk - blockage_deficit) - WS_eff_wake_ilk
+
+            # blockage deficit
+            self.direction = 'up'
+            WS_eff_blockage_ilk = self._propagate_deficit(wd, dw_order_indices_ld[:, ::-1],
+                                                          WS_ilk - wake_deficit, **kwargs)[0]
+            blockage_deficit = (WS_ilk - wake_deficit) - WS_eff_blockage_ilk
+            WS_eff_ilk = WS_ilk - wake_deficit - blockage_deficit
+
+            # Check if converged
+            diff_ilk = cabs(WS_eff_ilk_last - WS_eff_ilk)
+            max_diff = np.max(diff_ilk.max(0))
+
+            if max_diff < 1e-6:
+                break
+            WS_eff_ilk_last = WS_eff_ilk
+        self.direction = 'down'
+        return WS_eff_ilk, TI_eff_ilk, ct_ilk, res_kwargs
+
+    def _calc_deficit(self, dw_ijlk, **kwargs):
+        """Calculate wake (and blockage) deficit"""
+        if self.direction == 'up':
+            deficit = dw_ijlk * 0
+            deficit, blockage = self._add_blockage(deficit, dw_ijlk, **kwargs)
+        else:
+            deficit, blockage = EngineeringWindFarmModel._calc_deficit(self, dw_ijlk=dw_ijlk, **kwargs)
+
+        return deficit, blockage
+
+    def _propagate_deficit(self, wd,
+                           wt_order_indices_ld,
+                           WS_ilk,
+                           TI_eff_ilk,
+                           D_i,
+                           I, L, K, **kwargs):
         """
         Additional suffixes:
 
@@ -452,6 +535,7 @@ class PropagateDownwind(EngineeringWindFarmModel):
         """
 
         deficit_nk = []
+        blockage_nk = []
         uc_nk = []
         sigma_sqr_nk = []
         cw_nk = []
@@ -463,14 +547,14 @@ class PropagateDownwind(EngineeringWindFarmModel):
             _K = np.shape(v_ilk)[2]
             return np.broadcast_to(np.asarray(v_ilk).astype(dtype), (I, L, _K)).reshape((I * L, _K))
 
-        WS_ilk, WD_ilk = [kwargs[k + '_ilk'] for k in ['WS', 'WD']]
-
-        WS_mk, WD_mk, TI_mk, h_mk = [ilk2mk(kwargs[k + '_ilk']) for k in ['WS', 'WD', 'TI', 'h']]
+        WS_mk = ilk2mk(WS_ilk)
+        WD_mk, TI_mk, h_mk = [ilk2mk(kwargs[k + '_ilk']) for k in ['WD', 'TI', 'h']]
         WS_eff_mk, TI_eff_mk = [], []
         yaw_mk = ilk2mk(kwargs.get('yaw_ilk', [[[0]]]))
         tilt_mk = ilk2mk(kwargs.get('tilt_ilk', [[[0]]]))
         modified_input_dict_mk = []
-
+        WS_free_mk = []
+        D_mk = []
         ct_jlk = []
 
         if self.turbulenceModel:
@@ -478,13 +562,11 @@ class PropagateDownwind(EngineeringWindFarmModel):
 
         i_wd_l = np.arange(L).astype(int)
 
-        dw_order_indices_ld = self.site.distance.dw_order_indices(wd)[:, 0]
-
         wt_kwargs = self.get_wt_kwargs(TI_eff_ilk, kwargs)
 
         # Iterate over turbines in down wind order
         for j in tqdm(range(I), disable=I <= 1 or not self.verbose, desc="Calculate flow interaction", unit="wt"):
-            i_wt_l = dw_order_indices_ld[:, j]
+            i_wt_l = wt_order_indices_ld[:, j]
             # current wt (j'th most upstream wts for all wdirs)
             m = i_wt_l * L + i_wd_l
 
@@ -497,25 +579,41 @@ class PropagateDownwind(EngineeringWindFarmModel):
                     TI_eff_lk = TI_mk[m]
                     TI_eff_mk.append(np.broadcast_to(TI_eff_lk, (L, K)))
             else:  # 2..n most upstream turbines (wake)
-                if isinstance(self.superpositionModel, WeightedSum):
-                    deficit2WT = np.array([d_nk2[i] for d_nk2, i in zip(deficit_nk, range(j)[::-1])])
-                    uc2WT = np.array([d_nk2[i] for d_nk2, i in zip(uc_nk, range(j)[::-1])])
-                    sigmasqr2WT = np.array([d_nk2[i] for d_nk2, i in zip(sigma_sqr_nk, range(j)[::-1])])
-                    cw2WT = np.array([d_nk2[i] for d_nk2, i in zip(cw_nk, range(j)[::-1])])
-                    hcw2WT = np.array([d_nk2[i] for d_nk2, i in zip(hcw_nk, range(j)[::-1])])
-                    dh2WT = np.array([d_nk2[i] for d_nk2, i in zip(dh_nk, range(j)[::-1])])
+                def get_value2WT(value_nk):
+                    """Get value input to current turbine, j
+                    value_nk triangular is a list j elements.
+                    First element contains e.g. the defict to
+                    """
+                    return np.array([d_nk2[i] for d_nk2, i in zip(value_nk, range(j)[::-1])])
 
-                    WS_eff_lk = WS_mk[m] - self.superpositionModel(WS_mk[m],
-                                                                   deficit2WT, uc2WT, sigmasqr2WT, cw2WT, hcw2WT, dh2WT)
-                else:
-                    deficit2WT = np.array([d_nk2[i] for d_nk2, i in zip(deficit_nk, range(j)[::-1])])
-                    WS_eff_lk = WS_mk[m] - self.superpositionModel(deficit2WT)
+                sp_kwargs = {'deficit_jxxx': get_value2WT(deficit_nk)}
+                if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
+                    sp_kwargs.update({k: get_value2WT(v_nk) for k, v_nk in [('sigma_sqr_jxxx', sigma_sqr_nk),
+                                                                            ('cw_jxxx', cw_nk),
+                                                                            ('hcw_jxxx', hcw_nk),
+                                                                            ('dh_jxxx', dh_nk)]})
+
+                    if isinstance(self.superpositionModel, WeightedSum):
+                        sp_kwargs.update({'WS_xxx': WS_mk[m],
+                                          'convection_velocity_jxxx': get_value2WT(uc_nk)})
+                    else:
+                        sp_kwargs.update({'WS0_xxx': np.array(WS_free_mk),
+                                          'WS_eff_xxx': np.array(WS_eff_mk),
+                                          'ct_xxx': np.array(ct_jlk),
+                                          'D_xx': np.array(D_mk)})
+
+                WS_eff_lk = WS_mk[m] - self.superpositionModel.superpose_deficit(**sp_kwargs)
+                if self.blockage_deficitModel:
+                    WS_eff_lk -= self.blockage_superpositionModel(get_value2WT(blockage_nk))
                 WS_eff_mk.append(WS_eff_lk)
 
                 if self.turbulenceModel:
                     add_turb2WT = np.array([d_nk2[i] for d_nk2, i in zip(add_turb_nk, range(j)[::-1])])
                     TI_eff_lk = self.turbulenceModel.calc_effective_TI(TI_mk[m], add_turb2WT)
                     TI_eff_mk.append(TI_eff_lk)
+            # assemble free wind speed (ask mmpe why it is not) and diameter to allow cumulative superposition
+            WS_free_mk.append(WS_mk[m])
+            D_mk.append(D_i[i_wt_l])
 
             # Calculate Power/CT
             def mask(k, v):
@@ -534,12 +632,12 @@ class PropagateDownwind(EngineeringWindFarmModel):
             if 'TI_eff' in _wt_kwargs:
                 _wt_kwargs['TI_eff'] = TI_eff_mk[-1]
 
-            ct_lk = self.windTurbines.ct(ws=WS_eff_mk[-1], **_wt_kwargs)
+            ct_lk = self.windTurbines.ct(WS_eff_lk, **_wt_kwargs)
 
             ct_jlk.append(ct_lk)
 
             if j < I - 1 or len(self.inputModifierModels):
-                i_dw = dw_order_indices_ld[:, j + 1:]
+                i_dw = wt_order_indices_ld[:, j + 1:]
 
                 # Calculate required args4deficit parameters
                 arg_funcs = {'WS_ilk': lambda: WS_mk[m][na],
@@ -552,11 +650,11 @@ class PropagateDownwind(EngineeringWindFarmModel):
                              'D_src_il': lambda: D_i[i_wt_l][na],
                              'yaw_ilk': lambda: yaw_mk[m][na],
                              'tilt_ilk': lambda: tilt_mk[m][na],
-                             'D_dst_ijl': lambda: D_i[dw_order_indices_ld[:, j + 1:]].T[na],
+                             'D_dst_ijl': lambda: D_i[wt_order_indices_ld[:, j + 1:]].T[na],
                              'h_ilk': lambda: h_mk[m][na],
                              'ct_ilk': lambda: ct_lk[na],
                              'IJLK': lambda: (1, i_dw.shape[1], L, K),
-                             'WD_ilk': lambda: ilk2mk(WD_ilk)[m][na],
+                             'WD_ilk': lambda: WD_mk[m][na],
                              **{k + '_ilk': lambda k=k: ilk2mk(kwargs[k + '_ilk'])[m][na] for k in 'xyh'},
                              'type_il': lambda: kwargs['type_i'][i_wt_l][na]
 
@@ -600,14 +698,30 @@ class PropagateDownwind(EngineeringWindFarmModel):
                 if 'wake_radius_ijlk' in self.args4all:
                     model_kwargs['wake_radius_ijlk'] = self.wake_deficitModel.wake_radius(**model_kwargs)
 
+                # ======================================================================================================
                 # Calculate deficit
-                if isinstance(self.superpositionModel, WeightedSum):
-                    deficit, uc, sigma_sqr, _ = self._calc_deficit_convection(**model_kwargs)
-                    uc_nk.append(uc[0])
-                    sigma_sqr_nk.append(sigma_sqr[0])
+                # ======================================================================================================
+                if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
+                    # only cw needs to be rotor averaged as remaining super position input is
+                    # the same all over the rotor
+                    if self.wake_deficitModel.rotorAvgModel:
+                        cw_nk[-1] = (self.wake_deficitModel.rotorAvgModel(lambda ** kwargs: kwargs['cw_ijlk'],
+                                                                          **model_kwargs))[0]
+                    if isinstance(self.superpositionModel, WeightedSum):
+                        deficit, uc, sigma_sqr, _ = self._calc_deficit_convection(**model_kwargs)
+                        uc_nk.append(uc[0])
+                        sigma_sqr_nk.append(sigma_sqr[0])
+                    elif isinstance(self.superpositionModel, CumulativeWakeSum):
+                        # only sigma needed in cumulative wake model, centerline deficit computed inside superpostion model
+                        # sigma set to zero upstream to ensure downwind activation only
+                        sigma_sqr = (self.wake_deficitModel.sigma_ijlk(**model_kwargs))**2 * (dw_ijlk > 1e-10)
+                        sigma_sqr_nk.append(sigma_sqr[0])
+                        deficit = np.zeros_like(sigma_sqr)
                 else:
-                    deficit, _ = self._calc_deficit(**model_kwargs)
+                    deficit, blockage = self._calc_deficit(**model_kwargs)
                 deficit_nk.append(deficit[0])
+                if self.blockage_deficitModel:
+                    blockage_nk.append(blockage[0])
 
                 if self.turbulenceModel:
 
@@ -616,20 +730,64 @@ class PropagateDownwind(EngineeringWindFarmModel):
 
         WS_eff_jlk, ct_jlk = np.array(WS_eff_mk), np.array(ct_jlk)
 
-        dw_inv_indices = (np.argsort(dw_order_indices_ld, 1).T * L + np.arange(L).astype(int)[na]).flatten()
-        WS_eff_ilk = WS_eff_jlk.reshape((I * L, K))[dw_inv_indices].reshape((I, L, K))
+        wt_inv_indices = (np.argsort(wt_order_indices_ld, 1).T * L + np.arange(L).astype(int)[na]).flatten()
+        WS_eff_ilk = WS_eff_jlk.reshape((I * L, K))[wt_inv_indices].reshape((I, L, K))
 
-        ct_ilk = ct_jlk.reshape((I * L, K))[dw_inv_indices].reshape((I, L, K))
+        ct_ilk = ct_jlk.reshape((I * L, K))[wt_inv_indices].reshape((I, L, K))
         if self.turbulenceModel:
             TI_eff_jlk = np.array(TI_eff_mk)
-            TI_eff_ilk = TI_eff_jlk.reshape((I * L, K))[dw_inv_indices].reshape((I, L, K))
+            TI_eff_ilk = TI_eff_jlk.reshape((I * L, K))[wt_inv_indices].reshape((I, L, K))
 
         if len(self.inputModifierModels):
             for k in modified_input_dict_mk[0].keys():
                 mi_jlk = np.array([mi_dict[k] for mi_dict in modified_input_dict_mk])
-                kwargs[k] = mi_jlk.reshape((I * L, K))[dw_inv_indices].reshape((I, L, K))
+                kwargs[k] = mi_jlk.reshape((I * L, K))[wt_inv_indices].reshape((I, L, K))
 
         return WS_eff_ilk, TI_eff_ilk, ct_ilk, kwargs
+
+
+class PropagateDownwind(PropagateUpDownIterative):
+    """Downstream wake deficits calculated and propagated in downstream direction.
+    Very fast, but ignoring blockage effects
+    """
+
+    def __init__(self, site, windTurbines, wake_deficitModel,
+                 superpositionModel=LinearSum(),
+                 deflectionModel=None, turbulenceModel=None, rotorAvgModel=None,
+                 inputModifierModels=[]):
+        """Initialize flow model
+
+        Parameters
+        ----------
+        site : Site
+            Site object
+        windTurbines : WindTurbines
+            WindTurbines object representing the wake generating wind turbines
+        wake_deficitModel : DeficitModel
+            Model describing the wake(downstream) deficit
+        rotorAvgModel : RotorAvgModel, optional
+            Model defining one or more points at the down stream rotors to
+            calculate the rotor average wind speeds from.\n
+            if None, default, the wind speed at the rotor center is used
+        superpositionModel : SuperpositionModel
+            Model defining how deficits sum up
+        deflectionModel : DeflectionModel
+            Model describing the deflection of the wake due to yaw misalignment, sheared inflow, etc.
+        turbulenceModel : TurbulenceModel
+            Model describing the amount of added turbulence in the wake
+        """
+        EngineeringWindFarmModel.__init__(self, site, windTurbines, wake_deficitModel, superpositionModel, rotorAvgModel,
+                                          blockage_deficitModel=None, deflectionModel=deflectionModel,
+                                          turbulenceModel=turbulenceModel, inputModifierModels=inputModifierModels)
+
+    def _calc_deficit(self, dw_ijlk, **kwargs):
+        return EngineeringWindFarmModel._calc_deficit(self, dw_ijlk, **kwargs)
+
+    def _calc_wt_interaction(self, wd, WS_eff_ilk, **kwargs):
+        WS_ilk = kwargs.pop('WS_ilk')
+
+        dw_order_indices_ld = self.site.distance.dw_order_indices(wd)[:, 0]
+        return self._propagate_deficit(wd, dw_order_indices_ld, WS_ilk, **kwargs)
 
 
 class All2AllIterative(EngineeringWindFarmModel):
@@ -689,11 +847,12 @@ class All2AllIterative(EngineeringWindFarmModel):
             # Initialize with PropagateDownwind
             blockage_deficitModel = self.blockage_deficitModel
             self.blockage_deficitModel = None
-            WS_eff_ilk = PropagateDownwind._calc_wt_interaction(
-                self, wd=wd, WD_ilk=WD_ilk, WS_ilk=WS_ilk, TI_ilk=TI_ilk, WS_eff_ilk=WS_eff_ilk, TI_eff_ilk=TI_eff_ilk,
-                D_i=D_i, I=I, L=L, K=K, **kwargs)[0]
+            dw_order_indices_ld = self.site.distance.dw_order_indices(wd)[:, 0]
+            WS_eff_ilk = PropagateUpDownIterative._propagate_deficit(
+                self, wd, dw_order_indices_ld, WD_ilk=WD_ilk, WS_ilk=WS_ilk, TI_ilk=TI_ilk,
+                WS_eff_ilk=WS_eff_ilk, TI_eff_ilk=TI_eff_ilk, D_i=D_i, I=I, L=L, K=K, **kwargs)[0]
             self.blockage_deficitModel = blockage_deficitModel
-        elif WS_eff_ilk == 0:
+        elif np.all(WS_eff_ilk == 0):
             WS_eff_ilk = WS_ILK + 0.
 
         WS_eff_ilk = WS_eff_ilk.astype(dtype)
@@ -701,15 +860,20 @@ class All2AllIterative(EngineeringWindFarmModel):
         diff_lk = np.zeros((L, K))
         diff_lk_last = None
         dw_iilk, hcw_iilk, dh_iilk = self.site.distance(wd_l=wd, WD_ilk=WD_ilk)
+        kwargs['WD_ilk'] = WD_ilk
 
         wt_kwargs = self.get_wt_kwargs(TI_eff_ilk, kwargs)
         ct_ilk = self.windTurbines.ct(ws=WS_ILK, **wt_kwargs)
-        ct_ilk_idle = self.windTurbines.ct(ws=0.1 * np.ones_like(WS_ILK), **wt_kwargs)
+        try:
+            ct_ilk_idle = self.windTurbines.ct(ws=0.1 * np.ones_like(WS_ILK), **wt_kwargs)
+        except BaseException:
+            ct_ilk_idle = 0
         unstable_lk = np.zeros((L, K), dtype=bool)
         ioff = np.broadcast_to(ct_ilk, (I, L, K)) < -1  # index of off/idling turbines
         D_src_il = D_i[:, na]
         model_kwargs = {'WS_ilk': WS_ilk,
                         'WS_eff_ilk': WS_eff_ilk,
+                        'WS_jlk': WS_ilk,
                         'WD_ilk': WD_ilk,
                         'TI_ilk': TI_ilk,
                         'TI_eff_ilk': TI_eff_ilk,
@@ -733,6 +897,12 @@ class All2AllIterative(EngineeringWindFarmModel):
         cw_iilk = np.sqrt(hcw_iilk**2 + dh_iilk**2)
 
         i2i_zero = ~np.eye(I).astype(bool)[:, :, na, na]
+
+        if self.blockage_deficitModel:
+            # use linear sum as default blockage superpositionModel
+            alt_model = [self.superpositionModel, LinearSum()][isinstance(
+                self.superpositionModel, (WeightedSum, CumulativeWakeSum))]
+            blockage_superpositionModel = self.blockage_deficitModel.superpositionModel or alt_model
 
         # Iterate until convergence
         for j in tqdm(range(I), disable=I <= 1 or not self.verbose,
@@ -760,7 +930,8 @@ class All2AllIterative(EngineeringWindFarmModel):
                 modified_input_dict = inputModidifierModel(**model_kwargs)
                 model_kwargs.update(modified_input_dict)
                 if any([k in modified_input_dict for k in ['x_ilk', 'y_ilk']]):
-                    self.site.distance.setup(model_kwargs['x_ilk'], model_kwargs['y_ilk'], model_kwargs['h_ilk'])
+                    z_ilk = self.site.elevation(model_kwargs['x_ilk'], model_kwargs['y_ilk'])
+                    self.site.distance.setup(model_kwargs['x_ilk'], model_kwargs['y_ilk'], model_kwargs['h_ilk'], z_ilk)
                     model_kwargs.update({k: v for k, v in zip(['dw_ijlk', 'hcw_ijlk', 'dh_ijlk'],
                                                               self.site.distance(wd_l=wd, WD_ilk=WD_ilk))})
                     model_kwargs['cw_ijlk'] = hypot(model_kwargs['dh_ijlk'], model_kwargs['hcw_ijlk'])
@@ -781,6 +952,10 @@ class All2AllIterative(EngineeringWindFarmModel):
             # Calculate deficit
             if isinstance(self.superpositionModel, WeightedSum):
                 deficit_iilk, uc_iilk, sigmasqr_iilk, blockage_iilk = self._calc_deficit_convection(**model_kwargs)
+            elif isinstance(self.superpositionModel, CumulativeWakeSum):
+                sigmasqr_iilk = (self.wake_deficitModel.sigma_ijlk(**model_kwargs))**2 * \
+                    (model_kwargs['dw_ijlk'] > 1e-10)
+                deficit_iilk, blockage_iilk = self._calc_deficit(**model_kwargs)
             else:
                 deficit_iilk, blockage_iilk = self._calc_deficit(**model_kwargs)
 
@@ -789,20 +964,29 @@ class All2AllIterative(EngineeringWindFarmModel):
             if blockage_iilk is not None:
                 blockage_iilk *= i2i_zero
 
-            # Calculate effective wind speed
-            if isinstance(self.superpositionModel, WeightedSum):
-                WS_eff_ilk = WS_ilk - self.superpositionModel(WS_ilk, deficit_iilk,
-                                                              uc_iilk, sigmasqr_iilk,
-                                                              model_kwargs['cw_ijlk'],
-                                                              model_kwargs['hcw_ijlk'],
-                                                              dh_iilk)
-                # Add blockage as linear effect
-                if self.blockage_deficitModel:
-                    WS_eff_ilk -= (self.blockage_deficitModel.superpositionModel or LinearSum())(blockage_iilk)
-            else:
-                WS_eff_ilk = WS_ilk.astype(dtype) - self.superpositionModel(deficit_iilk)
-                if self.blockage_deficitModel:
-                    WS_eff_ilk -= (self.blockage_deficitModel.superpositionModel or self.superpositionModel)(blockage_iilk)
+            sp_kwargs = {'deficit_jxxx': deficit_iilk}
+            if isinstance(self.superpositionModel, (WeightedSum, CumulativeWakeSum)):
+                cw_ijlk = model_kwargs['cw_ijlk']
+                if self.wake_deficitModel.rotorAvgModel:
+                    cw_ijlk = self.wake_deficitModel.rotorAvgModel(lambda **kwargs: kwargs['cw_ijlk'], **model_kwargs)
+
+                sp_kwargs.update({'sigma_sqr_jxxx': sigmasqr_iilk,
+                                  'cw_jxxx': cw_ijlk,
+                                  'hcw_jxxx': model_kwargs['hcw_ijlk'],
+                                  'dh_jxxx': dh_iilk})
+
+                if isinstance(self.superpositionModel, WeightedSum):
+                    sp_kwargs.update({'WS_xxx': WS_ilk,
+                                      'convection_velocity_jxxx': uc_iilk})
+                else:
+                    sp_kwargs.update({'WS0_xxx': WS_ILK,
+                                      'WS_eff_xxx': model_kwargs['WS_eff_ilk'],
+                                      'ct_xxx': model_kwargs['ct_ilk'],
+                                      'D_xx': model_kwargs['D_src_il']})
+
+            WS_eff_ilk = WS_ilk.astype(dtype) - self.superpositionModel.superpose_deficit(**sp_kwargs)
+            if self.blockage_deficitModel:
+                WS_eff_ilk -= blockage_superpositionModel(blockage_iilk)
 
             # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
             # this helps to converge
@@ -888,17 +1072,25 @@ def main():
                                   blockage_deficitModel=SelfSimilarityDeficit())
 
         # Zong convection superposition
-        zongp_ss = PropagateDownwind(site, windTurbines, wake_deficitModel=ZongGaussianDeficit(), superpositionModel=WeightedSum(),
-                                     turbulenceModel=STF2017TurbulenceModel())
+        zongp = PropagateDownwind(site, windTurbines, wake_deficitModel=ZongGaussianDeficit(), superpositionModel=WeightedSum(),
+                                  turbulenceModel=STF2017TurbulenceModel())
 
         # Zong convection superposition
         zong_ss = All2AllIterative(site, windTurbines, wake_deficitModel=ZongGaussianDeficit(), superpositionModel=WeightedSum(),
                                    blockage_deficitModel=SelfSimilarityDeficit(), turbulenceModel=STF2017TurbulenceModel())
 
-        for wm in [noj, noj_ss, zongp_ss, zong_ss]:
+        # Cumulativ wake superposition
+        cwp = PropagateDownwind(site, windTurbines, wake_deficitModel=ZongGaussianDeficit(), superpositionModel=CumulativeWakeSum(),
+                                turbulenceModel=STF2017TurbulenceModel())
+
+        # Cumulativ wake superposition
+        cw_ss = All2AllIterative(site, windTurbines, wake_deficitModel=ZongGaussianDeficit(), superpositionModel=CumulativeWakeSum(),
+                                 blockage_deficitModel=SelfSimilarityDeficit(), turbulenceModel=STF2017TurbulenceModel())
+
+        for wm in [noj, noj_ss, zongp, zong_ss, cwp, cw_ss]:
             sim = wm(x=x, y=y, wd=[30], ws=[9])
             plt.figure()
-            sim.flow_map(XYGrid(resolution=200)).plot_wake_map()
+            sim.flow_map(XYGrid(resolution=200)).plot_wake_map(levels=np.linspace(0, 1, 21) * 9.)
             plt.title(' AEP: %.3f GWh' % sim.aep().sum())
         plt.show()
 

@@ -255,7 +255,8 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         power, ct = self.power_ct(ws, **wt_kwargs)
         ax.plot(ws, power, label='Power')
         ax.grid()
-        ax.set_title(self.name())
+        t = wt_kwargs.get('type', 0)
+        ax.set_title(self.name(type=t))
         ax.set_xlabel('Wind speed [m/s]')
         ax.set_ylabel('Power [W]')
         ax2 = ax.twinx()
@@ -379,8 +380,8 @@ class WindTurbine(WindTurbines):
             Wind turbine powerCtFunction
         """
         self._names = np.array([name])
-        self._diameters = np.array([diameter])
-        self._hub_heights = np.array([hub_height])
+        self._diameters = np.array([diameter], dtype=float)
+        self._hub_heights = np.array([hub_height], dtype=float)
         self.powerCtFunction = powerCtFunction
         for k, v in windTurbineFunctions.items():
             setattr(self, k, v)

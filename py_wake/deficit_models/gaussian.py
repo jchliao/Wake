@@ -1,7 +1,8 @@
 from numpy import newaxis as na
 from py_wake.utils.gradients import erf
 from py_wake import np
-from py_wake.deficit_models.deficit_model import DeficitModel
+from py_wake.utils.gradients import gamma
+from py_wake.deficit_models.deficit_model import DeficitModel, WakeDeficitModel
 from py_wake.deficit_models.deficit_model import ConvectionDeficitModel
 from py_wake.ground_models.ground_models import Mirror
 from py_wake.superposition_models import SquaredSum
@@ -20,20 +21,21 @@ class BastankhahGaussianDeficit(ConvectionDeficitModel):
     J. Renew. Energy. 2014;70:116-23.
     """
 
-    def __init__(self, ct2a=ct2a_madsen, k=0.0324555, ceps=.2,
+    def __init__(self, ct2a=ct2a_madsen, k=0.0324555, ceps=.2, ctlim=0.899,
                  use_effective_ws=False, rotorAvgModel=None, groundModel=None):
         ConvectionDeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
                                         use_effective_ws=use_effective_ws)
         self._k = k
         self._ceps = ceps
+        self._ctlim = ctlim
         self.ct2a = ct2a
 
     def k_ilk(self, **kwargs):
         return np.array([[[self._k]]])
 
-    def epsilon_ilk(self, ct_ilk, **_):
-        # not valid for CT >= 1.
-        sqrt1ct_ilk = np.sqrt(1 - np.minimum(0.999, ct_ilk))
+    def epsilon_ilk(self, ct_ilk, **kwargs):
+        # only valid for CT < 0.9.
+        sqrt1ct_ilk = np.sqrt(1 - np.minimum(self._ctlim, ct_ilk))
         beta_ilk = 1 / 2 * (1 + sqrt1ct_ilk) / sqrt1ct_ilk
 
         return self._ceps * np.sqrt(beta_ilk)
@@ -41,16 +43,12 @@ class BastankhahGaussianDeficit(ConvectionDeficitModel):
     def sigma_ijlk(self, D_src_il, dw_ijlk, ct_ilk, **kwargs):
         # dimensional wake expansion
         return self.k_ilk(**kwargs)[:, na] * dw_ijlk + \
-            self.epsilon_ilk(ct_ilk)[:, na] * D_src_il[:, na, :, na]
+            self.epsilon_ilk(ct_ilk, **kwargs)[:, na] * D_src_il[:, na, :, na]
 
     def ct_func(self, ct_ilk, **_):
         return ct_ilk[:, na]
 
-    def _calc_deficit(self, D_src_il, dw_ijlk, ct_ilk, **kwargs):
-        if self.WS_key == 'WS_jlk':
-            WS_ref_ijlk = kwargs[self.WS_key][na]
-        else:
-            WS_ref_ijlk = kwargs[self.WS_key][:, na]
+    def _calc_deficit(self, D_src_il, dw_ijlk, ct_ilk, WS_ref_ijlk, **kwargs):
 
         # dimensional wake expansion
         sigma_sqr_ijlk = (self.sigma_ijlk(D_src_il=D_src_il, dw_ijlk=dw_ijlk, ct_ilk=ct_ilk, **kwargs))**2
@@ -78,11 +76,11 @@ class BastankhahGaussianDeficit(ConvectionDeficitModel):
         return 2. * sigma_ijlk
 
     def calc_deficit_convection(self, D_src_il, dw_ijlk, cw_ijlk, ct_ilk, **kwargs):
-        if self.groundModel or (self.rotorAvgModel and not isinstance(self.rotorAvgModel, RotorCenter)):
+        if self.groundModel:
             raise NotImplementedError(
-                "calc_deficit_convection (WeightedSum) cannot be used in combination with rotorAvgModels and GroundModels")
+                "calc_deficit_convection (WeightedSum) cannot be used in combination with GroundModels")
         WS_ref_ijlk, sigma_sqr_ijlk, deficit_centre_ijlk, ctx_ijlk = self._calc_deficit(
-            D_src_il, dw_ijlk, ct_ilk, **kwargs)
+            D_src_il, dw_ijlk, ct_ilk, **kwargs, **self.get_WS_ref_kwargs(kwargs))
         # Convection velocity
         uc_ijlk = WS_ref_ijlk * (1. - self.ct2a(ctx_ijlk * D_src_il[:, na, :, na]**2 / (8. * sigma_sqr_ijlk)))
         sigma_sqr_ijlk = np.broadcast_to(sigma_sqr_ijlk, deficit_centre_ijlk.shape)
@@ -90,10 +88,10 @@ class BastankhahGaussianDeficit(ConvectionDeficitModel):
         return deficit_centre_ijlk, uc_ijlk, sigma_sqr_ijlk
 
 
-class BastankhahGaussian(PropagateDownwind):
+class BastankhahGaussian(PropagateDownwind, DeprecatedModel):
     """Predefined wind farm model"""
 
-    def __init__(self, site, windTurbines, k=0.0324555, ceps=.2, ct2a=ct2a_madsen, use_effective_ws=False,
+    def __init__(self, site, windTurbines, k=0.0324555, ceps=.2, ctlim=0.899, ct2a=ct2a_madsen, use_effective_ws=False,
                  rotorAvgModel=None, superpositionModel=SquaredSum(),
                  deflectionModel=None, turbulenceModel=None, groundModel=None):
         """
@@ -117,12 +115,13 @@ class BastankhahGaussian(PropagateDownwind):
             Model describing the amount of added turbulence in the wake
         """
         PropagateDownwind.__init__(self, site, windTurbines,
-                                   wake_deficitModel=BastankhahGaussianDeficit(ct2a=ct2a, k=k, ceps=ceps,
+                                   wake_deficitModel=BastankhahGaussianDeficit(ct2a=ct2a, k=k, ceps=ceps, ctlim=ctlim,
                                                                                use_effective_ws=use_effective_ws,
                                                                                rotorAvgModel=rotorAvgModel,
                                                                                groundModel=groundModel),
                                    superpositionModel=superpositionModel, deflectionModel=deflectionModel,
                                    turbulenceModel=turbulenceModel)
+        DeprecatedModel.__init__(self, 'py_wake.literature.gaussian_models.Bastankhah_PorteAgel_2014')
 
 
 class NiayifarGaussianDeficit(BastankhahGaussianDeficit):
@@ -144,11 +143,12 @@ class NiayifarGaussianDeficit(BastankhahGaussianDeficit):
 
     """
 
-    def __init__(self, ct2a=ct2a_madsen, a=[0.38, 4e-3], ceps=.2, use_effective_ws=False, use_effective_ti=True,
+    def __init__(self, ct2a=ct2a_madsen, a=[0.38, 4e-3], ceps=.2, ctlim=0.899, use_effective_ws=False, use_effective_ti=True,
                  rotorAvgModel=None, groundModel=None):
         DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
                               use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
         self._ceps = ceps
+        self._ctlim = ctlim
         self.a = a
         self.ct2a = ct2a
 
@@ -158,8 +158,8 @@ class NiayifarGaussianDeficit(BastankhahGaussianDeficit):
         return k_ilk
 
 
-class NiayifarGaussian(PropagateDownwind):
-    def __init__(self, site, windTurbines, a=[0.38, 4e-3], ceps=.2, superpositionModel=SquaredSum(),
+class NiayifarGaussian(PropagateDownwind, DeprecatedModel):
+    def __init__(self, site, windTurbines, a=[0.38, 4e-3], ceps=.2, ctlim=0.899, superpositionModel=SquaredSum(),
                  deflectionModel=None, turbulenceModel=None, rotorAvgModel=None, groundModel=None):
         """
         Parameters
@@ -176,18 +176,50 @@ class NiayifarGaussian(PropagateDownwind):
             Model describing the amount of added turbulence in the wake
         """
         PropagateDownwind.__init__(self, site, windTurbines,
-                                   wake_deficitModel=NiayifarGaussianDeficit(a=a, ceps=ceps,
+                                   wake_deficitModel=NiayifarGaussianDeficit(a=a, ceps=ceps, ctlim=ctlim,
                                                                              rotorAvgModel=rotorAvgModel,
                                                                              groundModel=groundModel),
                                    superpositionModel=superpositionModel, deflectionModel=deflectionModel,
                                    turbulenceModel=turbulenceModel)
+        DeprecatedModel.__init__(self, 'py_wake.literature.gaussian_models.Niayifar_PorteAgel_2016')
+
+
+class CarbajofuertesGaussianDeficit(NiayifarGaussianDeficit):
+    """
+    Modified Zong version with Gaussian constants from:
+        Fernando Carbajo Fuertes, Corey D. Markfor and Fernando Porté-Agel
+        "Wind TurbineWake Characterization with Nacelle-MountedWind Lidars
+        for Analytical Wake Model Validation"
+        Remote Sens. 2018, 10, 668; doi:10.3390/rs10050668
+
+    Features:
+        - Empirical correlation for epsilon
+        - New constants for wake expansion factor equation
+
+    Description:
+        Carbajo Fuertes et al. derived Gaussian wake model parameters from
+        nacelle liadar measurements from a 2.5MW turbine and found a
+        variation of epsilon with wake expansion.
+
+    """
+
+    def __init__(self, ct2a=ct2a_madsen, a=[0.35, 0.], ceps=[-1.91, 0.34], use_effective_ws=False, use_effective_ti=True,
+                 rotorAvgModel=None, groundModel=None):
+        DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
+                              use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
+        self._ceps = ceps
+        self.a = a
+        self.ct2a = ct2a
+
+    def epsilon_ilk(self, ct_ilk, **kwargs):
+        return self._ceps[0] * self.k_ilk(**kwargs) + self._ceps[1]
 
 
 class IEA37SimpleBastankhahGaussianDeficit(BastankhahGaussianDeficit):
     """Implemented according to
     https://github.com/byuflowlab/iea37-wflo-casestudies/blob/master/iea37-wakemodel.pdf
 
-    Equivalent to BastankhahGaussian for beta=1/sqrt(8) ~ ct=0.9637188
+    Equivalent to BastankhahGaussian for beta=1/sqrt(8) ~ batankhah_beta(ct=0.9637188)
     """
 
     def __init__(self, rotorAvgModel=None, groundModel=None):
@@ -199,7 +231,6 @@ class IEA37SimpleBastankhahGaussianDeficit(BastankhahGaussianDeficit):
         return self.k_ilk(WS_ilk=WS_ilk) * dw_ijlk * (dw_ijlk > eps) + (D_src_il / np.sqrt(8.))[:, na, :, na]
 
     def _calc_layout_terms(self, WS_ilk, D_src_il, dw_ijlk, cw_ijlk, **_):
-        eps = 1e-10
         sigma_ijlk = self.sigma_ijlk(WS_ilk, dw_ijlk, D_src_il)
         self.layout_factor_ijlk = WS_ilk[:, na] * (np.exp(-0.5 * (cw_ijlk / sigma_ijlk)**2))
         self.denominator_ijlk = 8. * (sigma_ijlk / D_src_il[:, na, :, na])**2
@@ -276,7 +307,7 @@ class ZongGaussianDeficit(NiayifarGaussianDeficit):
 
     """
 
-    def __init__(self, ct2a=ct2a_madsen, a=[0.38, 4e-3], deltawD=1. / np.sqrt(2), eps_coeff=1. / np.sqrt(8.), lam=7.5, B=3,
+    def __init__(self, ct2a=ct2a_madsen, a=[0.38, 4e-3], ctlim=0.899, deltawD=1. / np.sqrt(2), eps_coeff=1. / np.sqrt(8.), lam=7.5, B=3,
                  use_effective_ws=False, use_effective_ti=True, rotorAvgModel=None, groundModel=None):
         DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
                               use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
@@ -288,6 +319,7 @@ class ZongGaussianDeficit(NiayifarGaussianDeficit):
         self.lam = lam
         self.B = B
         self.ct2a = ct2a
+        self._ctlim = ctlim
 
     def nw_length(self, ct_ilk, D_src_il, TI_eff_ilk, **_):
         """
@@ -344,8 +376,8 @@ class ZongGaussianDeficit(NiayifarGaussianDeficit):
         return sigmaD_ijlk * D_src_il[:, na, :, na]
 
 
-class ZongGaussian(PropagateDownwind):
-    def __init__(self, site, windTurbines, a=[0.38, 4e-3], deltawD=1. / np.sqrt(2), lam=7.5, B=3,
+class ZongGaussian(PropagateDownwind, DeprecatedModel):
+    def __init__(self, site, windTurbines, a=[0.38, 4e-3], ctlim=0.899, deltawD=1. / np.sqrt(2), lam=7.5, B=3,
                  rotorAvgModel=None,
                  superpositionModel=SquaredSum(), deflectionModel=None, turbulenceModel=None, groundModel=None):
         """
@@ -363,54 +395,18 @@ class ZongGaussian(PropagateDownwind):
             Model describing the amount of added turbulence in the wake
         """
         PropagateDownwind.__init__(self, site, windTurbines,
-                                   wake_deficitModel=ZongGaussianDeficit(a=a, deltawD=deltawD, lam=lam, B=B,
+                                   wake_deficitModel=ZongGaussianDeficit(a=a, ctlim=ctlim, deltawD=deltawD, lam=lam, B=B,
                                                                          rotorAvgModel=rotorAvgModel,
                                                                          groundModel=groundModel),
                                    superpositionModel=superpositionModel, deflectionModel=deflectionModel,
                                    turbulenceModel=turbulenceModel)
-
-
-class CarbajofuertesGaussianDeficit(ZongGaussianDeficit):
-    """
-    Modified Zong version with Gaussian constants from:
-        Fernando Carbajo Fuertes, Corey D. Markfor and Fernando Porté-Agel
-        "Wind TurbineWake Characterization with Nacelle-MountedWind Lidars
-        for Analytical Wake Model Validation"
-        Remote Sens. 2018, 10, 668; doi:10.3390/rs10050668
-
-    Features:
-        - Empirical correlation for epsilon
-        - New constants for wake expansion factor equation
-
-    Description:
-        Carbajo Fuertes et al. derived Gaussian wake model parameters from
-        nacelle liadar measurements from a 2.5MW turbine and found a
-        variation of epsilon with wake expansion, this in fact identical
-        to the formulation by Zong, only that the near-wake length is fixed
-        for Carbajo Fuertes at xth = 1.91 x/D. We took the relationships
-        found by them and incorporated them into the Zong formulation.
-
-    """
-
-    def __init__(self, ct2a=ct2a_madsen, a=[0.35, 0], deltawD=1. / np.sqrt(2), use_effective_ws=False, use_effective_ti=True,
-                 rotorAvgModel=None, groundModel=None):
-        DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
-                              use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
-        self.a = a
-        self.deltawD = deltawD
-        self.ct2a = ct2a
-
-    def epsilon_ilk(self, ct_ilk, **_):
-        return 0.34 * np.ones_like(ct_ilk)
-
-    def nw_length(self, ct_ilk, *args, **kwargs):
-        return 1.91 * np.ones_like(ct_ilk)
+        DeprecatedModel.__init__(self, 'py_wake.literature.gaussian_models.Zong_PorteAgel_2020')
 
 
 class TurboGaussianDeficit(NiayifarGaussianDeficit):
-    """Implemented similar to Ørsted's TurbOPark model (https://github.com/OrstedRD/TurbOPark)"""
+    """Implemented similar to Ørsted's TurbOPark model (https://github.com/OrstedRD/TurbOPark/blob/main/TurbOPark%20description.pdf)"""
 
-    def __init__(self, ct2a=ct2a_madsen, A=.04, cTI=[1.5, 0.8], ceps=.25, use_effective_ws=False,
+    def __init__(self, ct2a=ct2a_madsen, A=.04, cTI=[1.5, 0.8], ceps=.25, ctlim=0.999, use_effective_ws=False,
                  use_effective_ti=False, rotorAvgModel=None, groundModel=Mirror()):
         """
         Parameters
@@ -422,8 +418,9 @@ class TurboGaussianDeficit(NiayifarGaussianDeficit):
                               use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
         self.A = A
         self.cTI = cTI
-        self._ceps = ceps
         self.ct2a = ct2a
+        self._ceps = ceps
+        self._ctlim = ctlim
 
     def sigma_ijlk(self, D_src_il, dw_ijlk, ct_ilk, **kwargs):
         # dimensional wake expansion
@@ -449,6 +446,157 @@ class TurboGaussianDeficit(NiayifarGaussianDeficit):
         expansion_ijlk = fac_ilk[:, na] * (term1_ijlk - term2_ilk[:, na] - np.log(term3_ijlk / term4_ijlk))
 
         return expansion_ijlk + self.epsilon_ilk(ct_ilk)[:, na] * D_src_il[:, na, :, na]
+
+
+class BlondelSuperGaussianDeficit2020(WakeDeficitModel):
+    """Implemented according to:
+        Blondel and Cathelain (2020)
+        An alternative form of the super-Gaussian wind turbine wake model
+        Wind Energ. Sci., 5, 1225–1236, 2020 https://doi.org/10.5194/wes-5-1225-2020 [1]
+
+    Features:
+        - Wake profile transitions from top-hat at near wake to Gaussian at far wake
+        - characteristic wake width (sigma) function of turbulence intensity and CT
+        - evolution of super gaussian "n" order function of downwind distance and turbulence intensity
+
+    Description:
+        Super gaussian wake order "n" is determined with the calibrated parameters: a_f, b_f, c_f;
+        with a_f kept constant at 3.11
+        Calibrated parameters taken from Table 2 and 3 in [1]
+    """
+
+    def __init__(self, a_s=0.17, b_s=0.005, c_s=0.2,
+                 b_f=-0.68, c_f=2.41, ctlim=0.999, use_effective_ws=False,
+                 use_effective_ti=True, rotorAvgModel=None, groundModel=None):
+        DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
+                              use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
+        self.a_s = a_s
+        self.b_s = b_s
+        self.c_s = c_s
+        self.b_f = b_f
+        self.c_f = c_f
+        self._ctlim = ctlim
+
+    def a_f(self, ct_ilk, **kwargs):
+        return 3.11
+
+    def beta_ilk(self, ct_ilk, **_):
+        # not valid for CT >= 1.
+        sqrt1ct_ilk = np.sqrt(1 - np.minimum(self._ctlim, ct_ilk))
+        beta_ilk = 1 / 2 * (1 + sqrt1ct_ilk) / sqrt1ct_ilk
+        return beta_ilk
+
+    def sigma_ijlk(self, dw_ijlk, ct_ilk, D_src_il, **kwargs):
+        # compute normalized characteristic wake width
+        TI_ref_ijlk = kwargs[self.TI_key][:, na, :, :]
+        beta_ilk = self.beta_ilk(ct_ilk)
+        sigma_ijlk = (self.a_s * TI_ref_ijlk + self.b_s) * (np.maximum(dw_ijlk, 0) / D_src_il[:, na, :, na]) + \
+            self.c_s * np.sqrt(beta_ilk)[:, na, :, :]
+        return sigma_ijlk
+
+    def ct_func(self, ct_ilk, **_):
+        return ct_ilk[:, na]
+
+    def supG_n(self, dw_ijlk, D_src_il, ct_ilk, **kwargs):
+        # term inside exponent
+        ctx_ijlk = self.ct_func(ct_ilk=ct_ilk, dw_ijlk=dw_ijlk, D_src_il=D_src_il)
+        exp_TI_ijlk = self.b_f * (np.maximum(dw_ijlk, 0) / D_src_il[:, na, :, na])
+
+        # compute super gaussian n order
+        n = self.a_f(ctx_ijlk, **kwargs) * np.exp(exp_TI_ijlk) + self.c_f
+        return n
+
+    def _calc_deficit(self, ct_ilk, dw_ijlk, D_src_il, **kwargs):
+        # compute max velocity deficit at center of wake
+        n = self.supG_n(dw_ijlk, D_src_il, ct_ilk, **kwargs)
+        sigma_ijlk = self.sigma_ijlk(dw_ijlk, ct_ilk, D_src_il, **kwargs)
+        ctx_ijlk = self.ct_func(ct_ilk=ct_ilk, dw_ijlk=dw_ijlk, D_src_il=D_src_il)
+        a1 = 2 ** (2 / n - 1)
+        a2 = 2 ** (4 / n - 2)
+
+        deficit_center_ijlk = a1 - np.sqrt(a2 - ((n * ctx_ijlk) / (16.0 * gamma(2 / n) * np.sign(sigma_ijlk) *
+                                                                   (cabs(sigma_ijlk) ** (4 / n)))))
+
+        return deficit_center_ijlk
+
+    def calc_deficit(self, ct_ilk, dw_ijlk, cw_ijlk, D_src_il, **kwargs):
+        # if self.WS_key == 'WS_jlk':
+        #     WS_ref_ijlk = kwargs[self.WS_key][na]
+        # else:
+        WS_ref_ijlk = kwargs[self.WS_key][:, na]
+
+        n = self.supG_n(dw_ijlk=dw_ijlk, D_src_il=D_src_il, ct_ilk=ct_ilk, **kwargs)
+        sigma_sqrt_ijlk = (self.sigma_ijlk(dw_ijlk=dw_ijlk, ct_ilk=ct_ilk, D_src_il=D_src_il, **kwargs))**2
+        deficit_center_ijlk = self._calc_deficit(ct_ilk, dw_ijlk, D_src_il, **kwargs)
+
+        exponent_factor_ijlk = -1 / (2 * sigma_sqrt_ijlk) * (cw_ijlk / D_src_il[:, na, :, na]) ** n
+        shape_factor_ijlk = np.exp(exponent_factor_ijlk)
+
+        # rescaling with effective wind speed
+        deficit_ijlk = WS_ref_ijlk * deficit_center_ijlk * shape_factor_ijlk
+        return deficit_ijlk
+
+    def wake_radius(self, D_src_il, dw_ijlk, ct_ilk, **kwargs):
+        # according to Niayifar, the wake radius is twice sigma
+        sigma_ijlk = self.sigma_ijlk(D_src_il=D_src_il, dw_ijlk=dw_ijlk, ct_ilk=ct_ilk, **kwargs)
+        return 2. * sigma_ijlk
+
+
+class BlondelSuperGaussianDeficit2023(BlondelSuperGaussianDeficit2020):
+    """Implemented according to:
+        Blondel and Cathelain (2020)
+        An alternative form of the super-Gaussian wind turbine wake model
+        Wind Energ. Sci., 5, 1225–1236, 2020 https://doi.org/10.5194/wes-5-1225-2020
+
+        With calibrated parameters taken from Table 1 in:
+        Blondel (2023)
+        Brief communication: A momentum-conserving superposition method applied to
+        the super-Gaussian wind turbine wake model
+        Wind Energ. Sci., 8, 141–147, 2023, 2023 https://doi.org/10.5194/wes-8-141-2023
+
+    Features:
+        - Wake profile transitions from top-hat at near wake to Gaussian at far wake
+        - Characteristic wake width (sigma) function of turbulence intensity and CT
+        - Evolution of super gaussian "n" order function of downwind distance and turbulence intensity
+
+    Description:
+        Linear relationship between turbulence intensity and the Gaussian wake width given by
+        the calibrated parameters: a_s, b_s, c_s
+        Super gaussian wake order "n" is determined with the calibrated parameters: a_f, b_f, c_f;
+    """
+
+    def __init__(self, a_s=0.28, b_s=0.01, c_s=[0.1, 0.1],
+                 b_f=[-25.98, -1.06], c_f=2, ctlim=0.999, use_effective_ws=False,
+                 use_effective_ti=True, rotorAvgModel=None, groundModel=None):
+        DeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
+                              use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
+        self.a_s = a_s
+        self.b_s = b_s
+        self.c_s = c_s
+        self.b_f = b_f
+        self.c_f = c_f
+        self._ctlim = ctlim
+
+    def a_f(self, ct_ilk, **kwargs):
+        a_f = -8.2635 * ct_ilk ** 3 + 8.5939 * ct_ilk ** 2 - 8.9691 * ct_ilk + 10.7286
+        return a_f
+
+    def sigma_ijlk(self, dw_ijlk, ct_ilk, D_src_il, **kwargs):
+        # compute normalized characteristic wake width
+        TI_ref_ijlk = kwargs[self.TI_key][:, na, :, :]
+        beta_ilk = self.beta_ilk(ct_ilk)
+        sigma_ijlk = (self.a_s * TI_ref_ijlk + self.b_s) * (dw_ijlk / D_src_il[:, na, :, na]) + \
+                     (self.c_s[0] * ct_ilk[:, na, :, :] + self.c_s[1]) * np.sqrt(beta_ilk)[:, na, :, :]
+        return sigma_ijlk
+
+    def supG_n(self, dw_ijlk, D_src_il, ct_ilk, **kwargs):
+        TI_ref_ijlk = kwargs[self.TI_key][:, na]
+        # term inside exponent
+        ctx_ijlk = self.ct_func(ct_ilk=ct_ilk, dw_ijlk=dw_ijlk, D_src_il=D_src_il)
+        exp_TI_ijlk = (1.68 * np.exp(self.b_f[0] * TI_ref_ijlk) + self.b_f[1]) * (dw_ijlk / D_src_il[:, na, :, na])
+        # compute super gaussian n order
+        n = self.a_f(ctx_ijlk, **kwargs) * np.exp(exp_TI_ijlk) + self.c_f
+        return n
 
 
 def main():
@@ -563,11 +711,11 @@ def main():
                                  dw_ijlk=x.reshape((1, len(x), 1, 1)),
                                  cw_ijlk=y.reshape((1, len(y), 1, 1)), ct_ilk=ct_ilk,
                                  wake_radius_ijlk=tj_wake_width)
-        tjg_def = tjg.calc_deficit(WS_ilk=WS_ilk, WS_eff_ilk=WS_ilk, D_src_il=D_src_il,
+        tjg_def = tjg.calc_deficit(WS_ref_ijlk=WS_ilk[:, na], D_src_il=D_src_il,
                                    TI_ilk=TI_ilk, TI_eff_ilk=TI_eff_ilk,
                                    dw_ijlk=x.reshape((1, len(x), 1, 1)),
                                    cw_ijlk=y.reshape((1, len(y), 1, 1)), ct_ilk=ct_ilk)
-        gau_def = gau.calc_deficit(WS_ilk=WS_ilk, WS_eff_ilk=WS_ilk, D_src_il=D_src_il,
+        gau_def = gau.calc_deficit(WS_ref_ijlk=WS_ilk[:, na], D_src_il=D_src_il,
                                    TI_ilk=TI_ilk, TI_eff_ilk=TI_eff_ilk,
                                    dw_ijlk=x.reshape((1, len(x), 1, 1)),
                                    cw_ijlk=y.reshape((1, len(y), 1, 1)), ct_ilk=ct_ilk)

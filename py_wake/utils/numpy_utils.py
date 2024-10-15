@@ -1,6 +1,23 @@
 import numpy
 import py_wake
-from numpy.lib.index_tricks import RClass
+
+try:  # pragma: no cover
+    # numpy 2.0
+    from numpy.lib._index_tricks_impl import RClass
+
+    # fix autograd issues related to numpy 2
+    numpy.msort = numpy.sort
+    import numpy as np
+
+    def __init__(self, value):
+        value = np.array(value)
+        self.shape = value.shape
+        self.dtype = value.dtype
+
+    from autograd.numpy import numpy_vspaces
+    numpy_vspaces.ArrayVSpace.__init__ = __init__
+except ModuleNotFoundError:
+    from numpy.lib.index_tricks import RClass
 import inspect
 import autograd.numpy as autograd_numpy
 
@@ -28,7 +45,7 @@ class Cast32Wrapper():
     def __call__(self, *args, **kwargs):
         try:
             return self.f(*args, **{'dtype': self.float, **kwargs})
-        except TypeError:  # f does not take dtype argument
+        except (TypeError, ValueError):  # f does not take dtype argument or conversion fails, e.g. str->float
             res = self.f(*args, **kwargs)
 
             try:

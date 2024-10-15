@@ -12,7 +12,8 @@ test_PyWake:  # name the job what we like
   stage:  # build, test, deploy defined by default [2]
     test
   script:
-  - pip install -e .[test] #--timeout 3600 --default-timeout=3600, fails anyway if Tensorflow does not install in <10min
+  - pip install --upgrade pip
+  - pip install -e .[test] --timeout 100 #, fails anyway if Tensorflow does not install in <10min
   - pytest
   tags:  # only runners with this tag can do the job [3]
   - ci-ubuntu
@@ -99,12 +100,7 @@ build_pages:  # "pages" is a job specifically for GitLab pages [1]
   - apt-get update
   - apt-get -y install make pandoc graphviz
   - pip install --upgrade pip
-  - pip install pypandoc
-  - pip install sphinx --upgrade
-  - pip install nbsphinx --upgrade
-  - pip install nbconvert --upgrade
-  - pip install git+https://gitlab.windenergy.dtu.dk/TOPFARM/TopFarm2.git
-  - pip install -e .[test]
+  - pip install -e .[test,docs]
   - cd docs/validation_report
   - python generate_validation_figures.py
   - cd report
@@ -159,70 +155,15 @@ pypi_linux:
     - test_pypi
   script:
     - apt-get update
-    - apt-get install -y pandoc
     - pip install --upgrade pip
-    - pip install pypandoc
-    - pip install -e .[test] --upgrade
-    - python -c 'from git_utils import get_tag; get_tag(verbose=True)'
-    - python -m pip install -U setuptools wheel
-    - python setup.py sdist bdist_wheel
-    - python -m pip install -U twine
-    - python -c 'from git_utils import rename_dist_file; rename_dist_file()'
+    - pip install -e . --upgrade
+    - pip install --upgrade build
+    - pip install --upgrade twine
+    - python3 -m build
     - twine upload dist/* -u $TWINE_USERNAME -p $TWINE_PASSWORD
-    #- twine upload --repository-url https://test.pypi.org/legacy/ dist/* -u $TWINE_USERNAME -p $TWINE_PASSWORD # for testing purposes
   tags:
   - ci-ubuntu
 
-build_conda:
-  stage: build
-  image: condaforge/mambaforge:latest
-  dependencies: []
-  script:
-    - export VERSION=`git describe --tags --always | sed 's/v//' | sed 's/-/.dev/' | sed 's/-/_/'`
-    - mamba install -c conda-forge --override-channels -y boa conda-verify
-    - conda mambabuild --no-anaconda-upload -c conda-forge --override-channels --output-folder ./conda_channel ./recipe
-  artifacts:
-    untracked: false
-    expire_in: "3 days"
-    paths: ["conda_channel/noarch/py_wake*.tar.bz2"]
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED
-    - if:  $CI_PIPELINE_SOURCE == "merge_request_event"
-      when: manual
-      allow_failure: true
-      changes:
-        - setup.py
-        - recipe/meta.yaml
-    - when: never
-  tags:
-    -  ci-ubuntu
 
-deploy_conda:
-  stage: deploy
-  image: docker:latest
-  dependencies: ["build_conda"]
-  needs: ["build_conda"]
-  script:
-    - CONDA_PKG=`basename ./conda_channel/noarch/py_wake*.tar.bz2`
-    - cp  -p ./conda_channel/noarch/$CONDA_PKG /conda_channel_open/noarch/${CONDA_PKG}.tmp
-    - chown 1000:1000 /conda_channel_open/noarch/${CONDA_PKG}.tmp
-    - mv /conda_channel_open/noarch/${CONDA_PKG}.tmp /conda_channel_open/noarch/${CONDA_PKG}
-  rules:
-    - if: $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED
-  tags:
-    -  conda_channel
 
-# current
-# pypi_windows:
-#   stage:
-#     deploy
-#   only:
-#     - tags
-#     - test_pypi
-#   script:
-#     - c:/Anaconda3/envs/pyTopfarm/python.exe setup.py bdist_wheel
-#     - twine upload dist/* -u %TWINE_USERNAME% -p %TWINE_PASSWORD%
-#     #- twine upload --repository-url https://test.pypi.org/legacy/ dist/* -u %TWINE_USERNAME% -p %TWINE_PASSWORD% # for testing purposes
-#   tags:
-#     - CPAV_old_PC
 
