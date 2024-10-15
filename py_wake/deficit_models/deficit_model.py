@@ -265,12 +265,41 @@ class SurrogateDeficitModel(WakeDeficitModel, BlockageDeficitModel):
         wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>"""
         return output_ijlk * kwargs[self.WS_key][:, na]
 
+    # TODO:
+    # def calc_deficit(self, **kwargs):
+    #     inputs = self.get_input(**kwargs)
+    #     max_dim = max([len(v.shape) for v in inputs])
+    #     shape = np.max([(v.shape + (1,) * max_dim)[:max_dim] for v in inputs], 0)
+    #     inputs = np.array([np.broadcast_to(v, shape).ravel() for v in inputs]).T
+    #     deficit = self.get_output(self.surrogateModel.predict_output(inputs).reshape(shape), **kwargs)
+    #     return deficit
+
     def calc_deficit(self, **kwargs):
         inputs = self.get_input(**kwargs)
-        max_dim = max([len(v.shape) for v in inputs])
-        shape = np.max([(v.shape + (1,) * max_dim)[:max_dim] for v in inputs], 0)
-        inputs = np.array([np.broadcast_to(v, shape).ravel() for v in inputs]).T
-        deficit = self.get_output(self.surrogateModel.predict_output(inputs).reshape(shape), **kwargs)
+        max_dims = [0, 0, 0, 0]
+        for inp in inputs:
+            if len(inp.shape) == 3:
+                max_dims[0] = max(max_dims[0], inp.shape[0])
+                max_dims[2] = max(max_dims[2], inp.shape[1])
+                max_dims[3] = max(max_dims[3], inp.shape[2])
+            elif len(inp.shape) == 4:
+                for j in range(4):
+                    max_dims[j] = max(max_dims[j], inp.shape[j])
+            else:
+                raise Exception("Invalid input shape")
+        inputs = np.array(
+            [
+                np.broadcast_to(
+                    v,
+                    tuple(max_dims),
+                ).ravel()
+                for v in inputs
+            ]
+        ).T
+        deficit = self.get_output(
+            self.surrogateModel.predict_output(inputs).reshape(tuple(max_dims)),
+            **kwargs,
+        )
         return deficit
 
     def wake_radius(self, D_src_il, dw_ijlk, **_):

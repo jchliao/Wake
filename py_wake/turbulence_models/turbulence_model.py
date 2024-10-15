@@ -4,7 +4,7 @@ from py_wake.utils.model_utils import check_model, method_args, RotorAvgAndGroun
 from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel
 from py_wake.ground_models.ground_models import GroundModel
 import inspect
-import numpy as np
+from py_wake import np
 
 
 class TurbulenceModel(ABC, RotorAvgAndGroundModelContainer):
@@ -108,9 +108,38 @@ class SurrogateTurbulenceModel(TurbulenceModel):
         This function just returns the surrogate output"""
         return output_ijlk
 
+    # TODO:
+    # def calc_added_turbulence(self, **kwargs):
+    #     inputs = self.get_input(**kwargs)
+    #     max_dim = max([len(v.shape) for v in inputs])
+    #     shape = np.max([(v.shape + (1,) * max_dim)[:max_dim] for v in inputs], 0)
+    #     inputs = np.array([np.broadcast_to(v, shape).ravel() for v in inputs]).T
+    #     return self.get_output(self.surrogateModel.predict_output(inputs).reshape(shape), **kwargs)
+
     def calc_added_turbulence(self, **kwargs):
         inputs = self.get_input(**kwargs)
-        max_dim = max([len(v.shape) for v in inputs])
-        shape = np.max([(v.shape + (1,) * max_dim)[:max_dim] for v in inputs], 0)
-        inputs = np.array([np.broadcast_to(v, shape).ravel() for v in inputs]).T
-        return self.get_output(self.surrogateModel.predict_output(inputs).reshape(shape), **kwargs)
+        max_dims = [0, 0, 0, 0]
+        for inp in inputs:
+            if len(inp.shape) == 3:
+                max_dims[0] = max(max_dims[0], inp.shape[0])
+                max_dims[2] = max(max_dims[2], inp.shape[1])
+                max_dims[3] = max(max_dims[3], inp.shape[2])
+            elif len(inp.shape) == 4:
+                for j in range(4):
+                    max_dims[j] = max(max_dims[j], inp.shape[j])
+            else:
+                raise Exception("Invalid input shape")
+        inputs = np.array(
+            [
+                np.broadcast_to(
+                    v,
+                    tuple(max_dims),
+                ).ravel()
+                for v in inputs
+            ]
+        ).T
+        return self.get_output(
+            self.surrogateModel.predict_output(inputs).reshape(tuple(max_dims)),
+            **kwargs,
+        )
+
