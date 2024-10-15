@@ -14,9 +14,11 @@ from py_wake.utils.gradients import autograd, plot_gradients
 from py_wake.wind_farm_models.engineering_models import PropagateDownwind, All2AllIterative
 from py_wake.wind_turbines import WindTurbines, WindTurbine, OneTypeWindTurbines
 from py_wake.wind_turbines.power_ct_functions import PowerCtTabular
+import warnings
+from py_wake.deficit_models.utils import ct2a_mom1d
 
 
-def get_wfms(wt, site=Hornsrev1Site(), wake_model=NOJDeficit(), superpositionModel=SquaredSum()):
+def get_wfms(wt, site=Hornsrev1Site(), wake_model=NOJDeficit(ct2a=ct2a_mom1d), superpositionModel=SquaredSum()):
     wfm1 = PropagateDownwind(site, wt, wake_model, superpositionModel=superpositionModel)
     wfm2 = All2AllIterative(site, wt, wake_model, superpositionModel=superpositionModel)
     wfm2.verbose = False
@@ -39,15 +41,17 @@ class V80Deprecated(OneTypeWindTurbines):
 
 def test_DeprecatedWindTurbines():
     v80 = V80Deprecated()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', category=DeprecationWarning)
+        v80d = WindTurbines(names=['V80'], diameters=[80], hub_heights=[70],
+                            ct_funcs=v80._ct_funcs, power_funcs=v80._power_funcs, power_unit='w')
 
-    for wts in [v80,
-                WindTurbines(names=['V80'], diameters=[80], hub_heights=[70],
-                             ct_funcs=v80._ct_funcs, power_funcs=v80._power_funcs, power_unit='w')]:
+    for wts in [v80, v80d]:
 
         types0 = [0] * 9
         for wfm in get_wfms(wts):
             npt.assert_array_equal(wts.types(), [0])
-            npt.assert_almost_equal(wfm.aep(wt9_x, wt9_y, type=types0), 81.2066072392765)
+            npt.assert_almost_equal(wfm.aep(wt9_x, wt9_y, type=types0, yaw=0), 81.2066072392765)
 
 
 def test_WindTurbines():
@@ -90,7 +94,9 @@ def test_twotype_windturbines():
                           hornsrev1.power_curve[:, 0], hornsrev1.power_curve[:, 1] * 1.1, 'w',
                           hornsrev1.ct_curve[:, 1]))
 
-    wts = WindTurbines.from_WindTurbines([v80, v88])
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', category=DeprecationWarning)
+        wts = WindTurbines.from_WindTurbines([v80, v88])
 
     types0 = [0] * 9
     types1 = [0, 0, 0, 1, 1, 1, 0, 0, 0]
@@ -110,17 +116,17 @@ def test_twotype_windturbines():
                                               WindTurbine.from_WAsP_wtg(os.path.join(wtg_path, 'NEG-Micon-2750.wtg'))])])
 def test_wasp_wtg(wts_wtg):
     wts_wtg = wts_wtg()
-    assert(wts_wtg.name(type=0) == 'Vestas V80 (2MW, Offshore)')
-    assert(wts_wtg.diameter(type=0) == 80)
-    assert(wts_wtg.hub_height(type=0) == 67)
+    assert (wts_wtg.name(type=0) == 'Vestas V80 (2MW, Offshore)')
+    assert (wts_wtg.diameter(type=0) == 80)
+    assert (wts_wtg.hub_height(type=0) == 67)
     npt.assert_array_equal(wts_wtg.power(np.array([0, 3, 3.99, 4, 5, 9, 18, 25, 25.01, 100]),
                                          type=0), np.array([0, 0, 0, 66600, 154000, 996000, 2e6, 2e6, 0, 0]))
     npt.assert_array_equal(wts_wtg.ct(np.array([1, 3.99, 4, 7, 9, 17, 25, 25.01, 100]), type=0),
                            np.array([0.052, 0.052, 0.818, 0.805, 0.807, 0.167, 0.052, 0.052, 0.052]))
 
-    assert(wts_wtg.name(type=1) == 'NEG-Micon 2750/92 (2750 kW)')
-    assert(wts_wtg.diameter(type=1) == 92)
-    assert(wts_wtg.hub_height(type=1) == 70)
+    assert (wts_wtg.name(type=1) == 'NEG-Micon 2750/92 (2750 kW)')
+    assert (wts_wtg.diameter(type=1) == 92)
+    assert (wts_wtg.hub_height(type=1) == 70)
     npt.assert_array_equal(wts_wtg.power(np.array([0, 3, 3.99, 4, 5, 9, 18, 25, 25.01, 100]), type=1),
                            np.array([0, 0, 0, 55000, 185000, 1326000, 2748000, 2750000, 0, 0]))
     npt.assert_array_equal(wts_wtg.ct(np.array([1, 3.99, 4, 7, 9, 17, 100]), type=1),
@@ -291,3 +297,8 @@ def test_method():
                                                       (wt_spline, 0.8, dpdu_spline_pts, [205555.17794162, 211859.45965873])]:
         assert np.diff(np.diff(wt.power(ws_lst))).max() < diff_grad_max
         npt.assert_array_almost_equal(dpdu_pts, ref_dpdu_pts)
+
+
+def test_windturbine_from_WindTurbine_lst():
+    with pytest.raises(NotImplementedError, match='Use WindTurbines.from_WindTurbine_lst instead'):
+        WindTurbine.from_WindTurbine_lst([V80(), V80()])

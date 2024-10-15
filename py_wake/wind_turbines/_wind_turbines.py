@@ -22,7 +22,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         except TypeError:
             return super(WindTurbines, cls).__new__(cls)
 
-    def __init__(self, names, diameters, hub_heights, powerCtFunctions, loadFunctions=None):
+    def __init__(self, names, diameters, hub_heights, powerCtFunctions, **windTurbineFunctions):
         """Initialize WindTurbines
 
         Parameters
@@ -41,8 +41,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         self._hub_heights = np.array(hub_heights)
         assert len(names) == len(diameters) == len(hub_heights) == len(powerCtFunctions)
         self.powerCtFunction = PowerCtFunctionList('type', powerCtFunctions)
-#         if loadFunctions:
-#             self.loadfunction =
+        self.__dict__.update(windTurbineFunctions)
 
     @property
     def function_inputs(self):
@@ -147,15 +146,19 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         """
         import matplotlib.pyplot as plt
         if types is None:
-            types = np.zeros_like(x)
+            types = np.zeros_like(x).astype(int)
+        else:
+            # ensure same length as x
+            types = (np.zeros(len(x)) + types).astype(int)
+
         if ax is None:
             ax = plt.gca()
         markers = np.array(list("213v^<>o48spP*hH+xXDd|_"))
-        colors = ['gray', 'r', 'g', 'k'] * 5
+        colors = ['k', 'gray', 'r', 'g'] * 5
 
         from matplotlib.patches import Circle
         assert len(x) == len(y)
-        types = (np.zeros_like(x) + types).astype(int)  # ensure same length as x
+
         yaw = np.zeros_like(x) + yaw
         tilt = np.zeros_like(x) + tilt
 
@@ -171,6 +174,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
                     circle = Ellipse((x_, y_), 2 * r * np.sin(np.deg2rad(tilt_)), 2 * r,
                                      angle=90 - wd_ + yaw_, ec=colors[t], fc="None")
                     ax.add_artist(circle)
+                    ax.plot(x_, y_, '.', color=colors[t])
 
         for t, m, c in zip(np.unique(types), markers, colors):
             # ax.plot(np.asarray(x)[types == t], np.asarray(y)[types == t], '%sk' % m, label=self._names[int(t)])
@@ -178,8 +182,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
 
         for i, (x_, y_, r) in enumerate(zip(x, y, R)):
             ax.annotate(i, (x_ + r, y_ + r), fontsize=7)
-        ax.legend(loc=1)
-        ax.axis('equal')
+        # ax.legend(loc=1)
 
     def plot_yz(self, y, z=None, h=None, types=None, wd=270, yaw=0, tilt=0, normalize_with=1, ax=None):
         """Plot wind farm layout in yz-plane including type name and diameter
@@ -212,7 +215,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         if ax is None:
             ax = plt.gca()
         markers = np.array(list("213v^<>o48spP*hH+xXDd|_"))
-        colors = ['gray', 'k', 'r', 'g', 'k'] * 5
+        colors = ['k', 'gray', 'r', 'g', 'k'] * 5
 
         yaw = np.zeros_like(y) + yaw
         tilt = np.zeros_like(y) + tilt
@@ -240,25 +243,29 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
 
         for i, (y_, z_, h_, d) in enumerate(zip(y, z, h, D)):
             ax.annotate(i, (y_ + d / 2, z_ + h_ + d / 2), fontsize=7)
-        ax.legend(loc=1)
-        ax.axis('equal')
+        # ax.legend(loc=1)
 
     def plot(self, x, y, type=None, wd=None, yaw=0, tilt=0, normalize_with=1, ax=None):
         return self.plot_xy(x, y, type, wd, yaw, tilt, normalize_with, ax)
 
-    def plot_power_ct(self, ax=None, **wt_kwargs):
+    def plot_power_ct(self, ax=None, ws=np.linspace(0, 25, 1000), **wt_kwargs):
         import matplotlib.pyplot as plt
-        ws = np.linspace(0, 25, 1000)
         if ax is None:
             ax = plt.gca()
         power, ct = self.power_ct(ws, **wt_kwargs)
-        ax.plot(ws, power)
+        ax.plot(ws, power, label='Power')
         ax.grid()
+        ax.set_title(self.name())
+        ax.set_xlabel('Wind speed [m/s]')
+        ax.set_ylabel('Power [W]')
         ax2 = ax.twinx()
-        ax2.plot(ws, ct, '--')
+        ax2.plot(ws, ct, '--', label='$$C_T$$')
+        ax2.set_ylabel('Thrust coefficient')
+        axs = [ax, ax2]
+        return axs
 
-    @staticmethod
-    def from_WindTurbine_lst(wt_lst):
+    @classmethod
+    def from_WindTurbine_lst(cls, wt_lst):
         """Generate a WindTurbines object from a list of (Onetype)WindTurbines
 
         Parameters
@@ -266,20 +273,21 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         wt_lst : array_like
             list of (OneType)WindTurbines
         """
-        def get(att):
-            lst = []
-            for wt in wt_lst:
-                lst.extend(getattr(wt, att))
-            return lst
-        return WindTurbines(*[get(n) for n in ['_names', '_diameters', '_hub_heights']] +
-                            [[getattr(wt, 'powerCtFunction') for wt in wt_lst]])
+
+        def key(k):
+            return {'_names': 'names',
+                    '_diameters': 'diameters',
+                    '_hub_heights': 'hub_heights',
+                    'powerCtFunction': 'powerCtFunctions'}.get(k, k)
+
+        attrs = set.intersection(*[set(dir(wt)) - set(dir(WindTurbines)) for wt in wt_lst])
+        return cls(**{key(k): [v for wt in wt_lst for v in np.atleast_1d(getattr(wt, k))] for k in attrs})
 
     @staticmethod
     def from_WindTurbines(wt_lst):
         from py_wake.wind_turbines.wind_turbines_deprecated import DeprecatedWindTurbines
         assert not any([isinstance(wt, DeprecatedWindTurbines) for wt in wt_lst]
                        ), "from_WindTurbines no longer supports DeprecatedWindTurbines"
-        warnings.simplefilter('default', DeprecationWarning)
         warnings.warn("""WindTurbines.from_WindTurbines is deprecated. Use WindTurbines.from_WindTurbine_lst instead""",
                       DeprecationWarning, stacklevel=2)
 
@@ -302,7 +310,7 @@ Use WindTurbines(names, diameters, hub_heights, power_ct_funcs) instead""", Depr
         Note: it is assumed that the power_unit inside multiple .wtg files is the same, i.e., power_unit.
         """
         if isinstance(wtg_file, (list, tuple)):
-            return WindTurbine.from_WindTurbine_lst([WindTurbines.from_WAsP_wtg(f) for f in wtg_file])
+            return WindTurbines.from_WindTurbine_lst([WindTurbines.from_WAsP_wtg(f) for f in wtg_file])
 
         cut_ins = []
         cut_outs = []
@@ -376,6 +384,10 @@ class WindTurbine(WindTurbines):
         self.powerCtFunction = powerCtFunction
         for k, v in windTurbineFunctions.items():
             setattr(self, k, v)
+
+    @classmethod
+    def from_WindTurbine_lst(cls, wt_lst):
+        raise NotImplementedError("Use WindTurbines.from_WindTurbine_lst instead")
 
 
 def main():

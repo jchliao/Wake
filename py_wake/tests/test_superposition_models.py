@@ -7,14 +7,14 @@ from py_wake.tests import npt
 from py_wake.wind_farm_models.engineering_models import PropagateDownwind, All2AllIterative
 from py_wake.deficit_models.noj import NOJDeficit
 from py_wake.turbulence_models import TurbulenceModel
-from py_wake.flow_map import HorizontalGrid, XYGrid
+from py_wake.flow_map import HorizontalGrid
 from py_wake.tests.test_deficit_models.test_noj import NibeA0
 from py_wake.examples.data.hornsrev1 import V80
 from py_wake.deficit_models.deficit_model import BlockageDeficitModel, WakeDeficitModel
 from py_wake.deficit_models import NoWakeDeficit
 from py_wake.examples.data.iea37._iea37 import IEA37Site, IEA37_WindTurbines
 from py_wake.deficit_models.gaussian import BastankhahGaussianDeficit
-from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit
+from py_wake.deficit_models.utils import ct2a_mom1d
 
 d02 = 8.1 - 5.7
 d12 = 8.1 - 4.90473373
@@ -25,12 +25,12 @@ d12 = 8.1 - 4.90473373
                                                     (MaxSum(), 8.1 - d12)])
 def test_superposition_models(superpositionModel, res):
     site = UniformSite([1], 0.1)
-    wake_model = NOJ(site, NibeA0(), superpositionModel=superpositionModel)
+    wake_model = NOJ(site, NibeA0(), ct2a=ct2a_mom1d, superpositionModel=superpositionModel)
     x_i = [0, 0, 0]
     y_i = [0, -40, -100]
     h_i = [50, 50, 50]
-    WS_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [0, 0, 1], 0.0, 8.1)[0]
-    npt.assert_array_almost_equal(WS_eff_ilk[-1, 0, 0], res)
+    WS_eff = wake_model(x_i, y_i, h_i, type=[0, 0, 1], wd=0.0, ws=8.1).WS_eff
+    npt.assert_array_almost_equal(WS_eff.squeeze()[-1], res)
 
 
 @pytest.mark.parametrize('superpositionModel,res', [(LinearSum(), 0.1 + (.6 + .2)),
@@ -53,8 +53,8 @@ def test_superposition_models_TI(superpositionModel, res):
     x_i = [0, 0, 0]
     y_i = [0, -40, -100]
     h_i = [50, 50, 50]
-    TI_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [0, 0, 1], 0.0, 8.1)[1]
-    npt.assert_array_almost_equal(TI_eff_ilk[-1, 0, 0], res)
+    TI_eff = wake_model(x_i, y_i, h_i, type=[0, 0, 1], wd=0.0, ws=8.1).TI_eff
+    npt.assert_array_almost_equal(TI_eff[-1, 0, 0], res)
 
 
 @pytest.mark.parametrize('superpositionModel,sum_func', [(LinearSum(), np.sum),
@@ -62,10 +62,11 @@ def test_superposition_models_TI(superpositionModel, res):
                                                          (MaxSum(), np.max)])
 def test_superposition_model_indices(superpositionModel, sum_func):
     class WTSite(UniformSite):
-        def local_wind(self, x_i=None, y_i=None, h_i=None, wd=None, ws=None, time=None, wd_bin_size=None, ws_bins=None):
-            lw = UniformSite.local_wind(self, x_i=x_i, y_i=y_i, h_i=h_i, wd=wd, ws=ws,
+        def local_wind(self, x=None, y=None, h=None,
+                       wd=None, ws=None, time=None, wd_bin_size=None, ws_bins=None, **_):
+            lw = UniformSite.local_wind(self, x=x, y=y, h=h, wd=wd, ws=ws,
                                         wd_bin_size=wd_bin_size, ws_bins=ws_bins)
-            lw['WS_ilk'] = lw.WS_ilk + np.arange(len(x_i))[:, np.newaxis, np.newaxis]
+            lw['WS_ilk'] = lw.WS_ilk + np.arange(len(x))[:, np.newaxis, np.newaxis]
             return lw
 
     site = WTSite([1], 0.1)
@@ -78,24 +79,23 @@ def test_superposition_model_indices(superpositionModel, sum_func):
     WS_ilk = site.local_wind(x_i, y_i, h_i, wd=0, ws=8.1).WS_ilk
     npt.assert_array_equal(WS_ilk, np.reshape([8.1, 9.1, 10.1], (3, 1, 1)))
 
-    for wake_model in [PropagateDownwind(site, NibeA0(), wake_deficitModel=NOJDeficit(), superpositionModel=superpositionModel),
-                       All2AllIterative(site, NibeA0(), wake_deficitModel=NOJDeficit(), superpositionModel=superpositionModel)]:
+    for wake_model in [PropagateDownwind(site, NibeA0(), wake_deficitModel=NOJDeficit(ct2a=ct2a_mom1d), superpositionModel=superpositionModel),
+                       All2AllIterative(site, NibeA0(), wake_deficitModel=NOJDeficit(ct2a=ct2a_mom1d), superpositionModel=superpositionModel)]:
 
         # No wake (ct = 0), i.e. WS_eff == WS
-        WS_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [1, 1, 1], 0.0, 8.1)[0]
-        npt.assert_array_equal(WS_eff_ilk, WS_ilk)
+        WS_eff = wake_model(x_i, y_i, h_i, type=[1, 1, 1], wd=0.0, ws=8.1).WS_eff
+        npt.assert_array_equal(WS_eff, WS_ilk)
 
         ref = WS_ilk - np.reshape([0, 3.75, sum_func([2.4, 3.58974359])], (3, 1, 1))
 
         # full wake (CT=8/9)
-        WS_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [0, 0, 0], 0.0, 8.1)[0]
-        npt.assert_array_almost_equal(WS_eff_ilk, ref
-                                      )
+        WS_eff = wake_model(x_i, y_i, h_i, wd=0.0, ws=8.1).WS_eff
+        npt.assert_array_almost_equal(WS_eff, ref)
 
-        sim_res = wake_model(x_i, y_i, h_i, [0, 0, 0], 0.0, 8.1)
-        WS_eff_ilk = sim_res.flow_map(HorizontalGrid(x=[0], y=y_i, h=50)).WS_eff_xylk[:, 0]
+        sim_res = wake_model(x_i, y_i, h_i, type=[0, 0, 0], wd=0.0, ws=8.1)
+        WS_eff_ilk = sim_res.flow_map(HorizontalGrid(x=[0], y=np.array(y_i) + 1e-10, h=50)).WS_eff.squeeze()
 
-        npt.assert_array_almost_equal(WS_eff_ilk, ref)
+        npt.assert_array_almost_equal(WS_eff_ilk, ref.squeeze())
 
 
 def test_diff_wake_blockage_superposition():

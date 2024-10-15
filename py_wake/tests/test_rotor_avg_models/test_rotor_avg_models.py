@@ -9,11 +9,11 @@ from py_wake.deficit_models.no_wake import NoWakeDeficit
 from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit
 from py_wake.examples.data.hornsrev1 import V80
 from py_wake.examples.data.iea37._iea37 import IEA37Site, IEA37_WindTurbines
-from py_wake.flow_map import HorizontalGrid, XYGrid
+from py_wake.flow_map import HorizontalGrid, XYGrid, YZGrid
 from py_wake.rotor_avg_models import gauss_quadrature, PolarGridRotorAvg, \
     polar_gauss_quadrature, EqGridRotorAvg, GQGridRotorAvg, CGIRotorAvg, GridRotorAvg, WSPowerRotorAvg
 from py_wake.rotor_avg_models.gaussian_overlap_model import GaussianOverlapAvgModel
-from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, RotorCenter
+from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, RotorCenter, PolarRotorAvg
 from py_wake.site._site import UniformSite
 from py_wake.superposition_models import SquaredSum, LinearSum, WeightedSum
 from py_wake.tests import npt
@@ -21,6 +21,9 @@ from py_wake.turbulence_models.stf import STF2017TurbulenceModel
 from py_wake.utils.model_utils import get_models
 from py_wake.wind_farm_models.engineering_models import All2AllIterative, PropagateDownwind, EngineeringWindFarmModel
 from py_wake.turbulence_models.turbulence_model import TurbulenceModel
+from py_wake.deficit_models.fuga import FugaMultiLUTDeficit
+from py_wake.deficit_models.noj import NOJ
+from py_wake.deficit_models.utils import ct2a_mom1d
 
 
 EngineeringWindFarmModel.verbose = False
@@ -277,7 +280,7 @@ def test_RotorGaussQuadratureGridAvgModel():
 
 
 def test_polar_gauss_quadrature():
-    m = PolarGridRotorAvg(*polar_gauss_quadrature(4, 3))
+    m = PolarRotorAvg(*polar_gauss_quadrature(4, 3))
 
     if 0:
         for v in [m.nodes_x, m.nodes_y, m.nodes_weight]:
@@ -294,6 +297,26 @@ def test_polar_gauss_quadrature():
                                               0.67, 0.93, -0.05, -0.25, -0.51, -0.71], 2)
     npt.assert_array_almost_equal(m.nodes_weight, [0.05, 0.09, 0.09, 0.05, 0.08, 0.14, 0.14,
                                                    0.08, 0.05, 0.09, 0.09, 0.05], 2)
+
+
+def test_polar_grid():
+    m = PolarGridRotorAvg(r_weight=[.5**2, 1 - .5**2], theta_weight=1 / 6)
+
+    if 0:
+        for v in [m.nodes_x, m.nodes_y, m.nodes_weight]:
+            print(np.round(v, 2).tolist())
+        plt.scatter(m.nodes_x, m.nodes_y, c=m.nodes_weight)
+        plt.axis('equal')
+        plt.gca().add_artist(plt.Circle((0, 0), 1, fill=False))
+        plt.ylim([-1, 1])
+        plt.show()
+
+    npt.assert_array_almost_equal(m.nodes_x,
+                                  [0.0, 0.0, 0.29, 0.58, 0.29, 0.58, 0.0, 0.0, -0.29, -0.58, -0.29, -0.58], 2)
+    npt.assert_array_almost_equal(m.nodes_y,
+                                  [0.33, 0.67, 0.17, 0.33, -0.17, -0.33, -0.33, -0.67, -0.17, -0.33, 0.17, 0.33], 2)
+    npt.assert_array_almost_equal(m.nodes_weight,
+                                  [0.04, 0.12, 0.04, 0.12, 0.04, 0.12, 0.04, 0.12, 0.04, 0.12, 0.04, 0.12], 2)
 
 
 @pytest.mark.parametrize('n,x,y,w', [
@@ -341,7 +364,7 @@ def test_with_all_deficit_models(WFM):
         wfm2 = WFM(site, windTurbines, wake_deficitModel=deficitModel(rotorAvgModel=EqGridRotorAvg(1)),
                    superpositionModel=LinearSum(),
                    deflectionModel=None, turbulenceModel=STF2017TurbulenceModel())
-        kwargs = {'x': [0, 0, 500, 500], 'y': [0, 500, 0, 500], 'wd': [0], 'ws': [8]}
+        kwargs = {'x': [0, 0, 500, 500], 'y': [0, 500, 0, 500], 'wd': [0], 'ws': [8], 'yaw': 0}
         npt.assert_equal(wfm.aep(**kwargs), wfm2.aep(**kwargs))
 
         wfm3 = WFM(site, windTurbines, wake_deficitModel=deficitModel(rotorAvgModel=CGIRotorAvg(7)),
@@ -357,7 +380,7 @@ def test_with_all_deficit_models(WFM):
 def test_with_all_blockage_models(blockage_deficitModel):
     site = IEA37Site(16)
     windTurbines = IEA37_WindTurbines()
-    if blockage_deficitModel is not None:
+    if blockage_deficitModel not in [None, FugaMultiLUTDeficit]:
 
         wfm_wo = All2AllIterative(site, windTurbines, wake_deficitModel=NoWakeDeficit(),
                                   blockage_deficitModel=blockage_deficitModel(),
@@ -365,7 +388,14 @@ def test_with_all_blockage_models(blockage_deficitModel):
         wfm_w = All2AllIterative(site, windTurbines, wake_deficitModel=NoWakeDeficit(),
                                  blockage_deficitModel=blockage_deficitModel(rotorAvgModel=CGIRotorAvg(7)),
                                  turbulenceModel=STF2017TurbulenceModel())
-        kwargs = {'x': [0, 500], 'y': [0, 0], 'wd': [270], 'ws': [10]}
+        kwargs = {'x': [0, 500], 'y': [0, 0], 'wd': [270], 'ws': [10], 'yaw': 0}
+        if 0:
+            wfm_w([500], [0], wd=270, ws=10, yaw=0).flow_map(
+                YZGrid(y=0, x=0, z=np.linspace(10, 200))).WS_eff.plot(y='h')
+            plt.axhline(windTurbines.hub_height())
+            plt.title(blockage_deficitModel.__name__)
+            plt.show()
+
         assert wfm_w(**kwargs).WS_eff.sel(wt=0).item() > wfm_wo(**kwargs).WS_eff.sel(wt=0).item()
 
 
@@ -411,3 +441,21 @@ def test_WSPowerRotorAvgModel():
     rotorAvgModel = WSPowerRotorAvg(GridRotorAvg(nodes_x=[-1, 0, 1], nodes_y=[0, 0, 0]), alpha=2)
     wfm = BastankhahGaussian(UniformSite(), V80(), rotorAvgModel=rotorAvgModel)
     npt.assert_almost_equal(wfm(x, y, wd=270).WS_eff.sel(wt=1).squeeze(), ws_eff_ref)
+
+
+def test_flow_map():
+    wfm = NOJ(UniformSite(), V80(), rotorAvgModel=CGIRotorAvg(7), ct2a=ct2a_mom1d)
+    y = np.linspace(-110, -50, 10)
+    fm = wfm([0], [0], wd=270, ws=12).flow_map(XYGrid(x=400, y=y))
+    fm_avg = wfm([0], [0], wd=270, ws=12).flow_map(XYGrid(x=400, y=y), D_dst=40)
+    if 0:
+        print(list(np.round(fm.WS_eff.squeeze().values, 2)))
+        print(list(np.round(fm_avg.WS_eff.squeeze().values, 2)))
+        plt.plot(y, fm.WS_eff.squeeze())
+        plt.plot(y, fm_avg.WS_eff.squeeze())
+        plt.show()
+
+    npt.assert_array_almost_equal(fm.WS_eff.squeeze(),
+                                  [12.0, 12.0, 12.0, 12.0, 12.0, 10.62, 10.62, 10.62, 10.62, 10.62], 2)
+    npt.assert_array_almost_equal(fm_avg.WS_eff.squeeze(),
+                                  [12.0, 12.0, 12.0, 11.83, 11.48, 11.14, 10.79, 10.62, 10.62, 10.62], 2)

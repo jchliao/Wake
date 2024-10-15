@@ -24,29 +24,28 @@ def test_get_models():
 
 
 def test_get_signature():
-    assert get_signature(
-        NOJDeficit) == "NOJDeficit(k=0.1, use_effective_ws=False, rotorAvgModel=AreaOverlapAvgModel(), groundModel=None)"
+    assert (get_signature(NOJDeficit) ==
+            "NOJDeficit(ct2a=ct2a_madsen, k=0.1, rotorAvgModel=AreaOverlapAvgModel(), groundModel=None)")
     assert get_signature(NOJDeficit, indent_level=1) == """NOJDeficit(
+    ct2a=ct2a_madsen,
     k=0.1,
-    use_effective_ws=False,
     rotorAvgModel=AreaOverlapAvgModel(),
     groundModel=None)"""
     assert (get_signature(STF2017TurbulenceModel) ==
             "STF2017TurbulenceModel(c=[1.5, 0.8], addedTurbulenceSuperpositionModel=LinearSum(), weight_function=FrandsenWeight(), rotorAvgModel=None, groundModel=None)")
     assert (get_signature(STF2017TurbulenceModel, {'addedTurbulenceSuperpositionModel': SqrMaxSum}) ==
             "STF2017TurbulenceModel(c=[1.5, 0.8], addedTurbulenceSuperpositionModel=SqrMaxSum(), weight_function=FrandsenWeight(), rotorAvgModel=None, groundModel=None)")
-    assert(get_signature(XRSite) ==
-           "XRSite(ds, initial_position=None, interp_method='linear', shear=None, distance=None, default_ws=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25], bounds='check')")
+    assert (get_signature(XRSite) ==
+            "XRSite(ds, initial_position=None, interp_method='linear', shear=None, distance=None, default_ws=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25], bounds='check')")
 
 
 def test_get_model_input():
     site, windTurbines = IEA37Site(16), IEA37_WindTurbines()
     wfm = PropagateDownwind(site, windTurbines, IEA37SimpleBastankhahGaussianDeficit())
     args = get_model_input(wfm, [1000], [0], ws=10, wd=270)
-    npt.assert_array_almost_equal(args['dw_ijl'], [[[1000]]])
-    npt.assert_array_almost_equal(args['hcw_ijl'], [[[0]]])
-    npt.assert_array_almost_equal(args['dh_ijl'], [[[0]]])
-    npt.assert_array_almost_equal(args['yaw_ilk'], [[[0]]])
+    npt.assert_array_almost_equal(args['dw_ijlk'], [[[[1000]]]])
+    npt.assert_array_almost_equal(args['hcw_ijlk'], [[[[0]]]])
+    npt.assert_array_almost_equal(args['dh_ijlk'], [[[[0]]]])
     npt.assert_array_almost_equal(args['WS_ilk'], [[[10]]])
     npt.assert_array_almost_equal(args['ct_ilk'], [[[8 / 9]]])
 

@@ -111,22 +111,27 @@ except ModuleNotFoundError:
 
         if len(lines) == 1 and lines[0] == '':
             return
+        folder = Path(tfp) / 'tmp'
+        initpy = folder / '__init__.py'
+
         try:
             import contextlib
-
+            name = f'{os.path.basename(self.filename).replace(".","_")}'
             with contextlib.redirect_stdout(StringIO()):
                 with contextlib.redirect_stderr(StringIO()):
+
                     matplotlib_backend = matplotlib.get_backend()
                     matplotlib.use('Agg')
 
                     code_str = "\n".join(lines)
-                    p = Path(tfp + "tmp_nb.py")
+                    p = folder / (name + '.py')
+                    os.makedirs(folder, exist_ok=True)
                     p.write_text(code_str)
-
-                    if "py_wake.tests.test_files.tmp_nb" in sys.modules:
-                        importlib.reload(sys.modules["py_wake.tests.test_files.tmp_nb"])
+                    initpy.write_text("")
+                    if f"py_wake.tests.test_files.tmp.{name}" in sys.modules:
+                        importlib.reload(sys.modules[f"tmp.py_wake.tests.test_files.tmp.{name}"])
                     else:
-                        from py_wake.tests.test_files import tmp_nb
+                        importlib.import_module(f"py_wake.tests.test_files.tmp.{name}")
                     p.unlink()
 
         except Exception as e:
@@ -136,15 +141,18 @@ except ModuleNotFoundError:
         finally:
             plt.close('all')
             matplotlib.use(matplotlib_backend)
+            initpy.unlink()
 
     def check_links(self):
         txt = "\n".join(self.get_text())
         for link in re.finditer(r"\[([^]]*)]\(([^)]*)\)", txt):
-            label, url = link.groups()
+            url = link.groups()[1]
             # print(label)
             # print(url)
-            if url.startswith('attachment') or '#' in url:
+            if url.startswith('attachment') or '.ipynb' in url or url[0] == '#':
                 continue
+            if "#" in url:
+                url = url[:url.index("#")]
             if url.startswith("../_static") or url.startswith("images/"):
                 assert os.path.isfile(os.path.join(os.path.dirname(self.filename), url))
                 return

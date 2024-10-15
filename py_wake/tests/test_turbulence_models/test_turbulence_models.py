@@ -13,7 +13,7 @@ from py_wake.superposition_models import SquaredSum
 from py_wake.tests import npt
 from py_wake.tests.test_deficit_models.test_noj import NibeA0
 from py_wake.turbulence_models.stf import STF2005TurbulenceModel, STF2017TurbulenceModel, IECWeight
-from py_wake.turbulence_models.turbulence_model import TurbulenceModel
+from py_wake.turbulence_models.turbulence_model import TurbulenceModel, XRLUTTurbulenceModel
 from py_wake.wind_farm_models.engineering_models import PropagateDownwind, All2AllIterative
 from py_wake.turbulence_models.gcl_turb import GCLTurbulence
 import matplotlib.pyplot as plt
@@ -23,6 +23,9 @@ from py_wake.examples.data.hornsrev1 import Hornsrev1Site
 from py_wake.rotor_avg_models.rotor_avg_model import EqGridRotorAvg, GQGridRotorAvg, CGIRotorAvg
 from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
 from py_wake.utils.model_utils import get_models
+from numpy import newaxis as na
+import xarray as xr
+from py_wake.deficit_models.utils import ct2a_mom1d
 
 WindFarmModel.verbose = False
 
@@ -36,8 +39,8 @@ WindFarmModel.verbose = False
      [0.075, 0.075, 0.075, 0.215, 0.229, 0.179, 0.075, 0.075, 0.075, 0.075, 0.075, 0.075, 0.075, 0.215, 0.075, 0.075]),
     (GCLTurbulence(), [0.075, 0.075, 0.075, 0.117, 0.151, 0.135, 0.075, 0.075, 0.075,
                        0.075, 0.075, 0.075, 0.128, 0.127, 0.117, 0.128]),
-    (CrespoHernandez(), [0.075, 0.075, 0.075, 0.129, 0.17, 0.151, 0.075,
-                         0.075, 0.075, 0.075, 0.075, 0.075, 0.143, 0.141, 0.13, 0.143])
+    (CrespoHernandez(ct2a=ct2a_mom1d), [0.075, 0.075, 0.075, 0.129, 0.17, 0.151, 0.075,
+                                        0.075, 0.075, 0.075, 0.075, 0.075, 0.143, 0.141, 0.13, 0.143])
 ])
 def test_models_with_noj(turbulence_model, ref_ti):
     # setup site, turbines and wind farm model
@@ -65,8 +68,8 @@ def test_models_with_noj(turbulence_model, ref_ti):
 @pytest.mark.parametrize('turbulence_model,ref_ti', [
     (GCLTurbulence(), [0.075, 0.075, 0.075, 0.097, 0.151, 0.135,
                        0.075, 0.075, 0.075, 0.075, 0.075, 0.075, 0.128, 0.123, 0.116, 0.128]),
-    (CrespoHernandez(), [0.075, 0.075, 0.075, 0.104, 0.17, 0.151, 0.075,
-                         0.075, 0.075, 0.075, 0.075, 0.075, 0.143, 0.137, 0.129, 0.143])
+    (CrespoHernandez(ct2a=ct2a_mom1d), [0.075, 0.075, 0.075, 0.104, 0.17, 0.151, 0.075,
+                                        0.075, 0.075, 0.075, 0.075, 0.075, 0.143, 0.137, 0.129, 0.143])
 ])
 def test_models_with_BastankhahGaussian(turbulence_model, ref_ti):
     # setup site, turbines and wind farm model
@@ -92,11 +95,11 @@ def test_max_sum():
 
 def test_superposition_model_indices():
     class WTSite(UniformSite):
-        def local_wind(self, x_i=None, y_i=None, h_i=None, wd=None,
-                       ws=None, time=False, wd_bin_size=None, ws_bins=None):
-            lw = UniformSite.local_wind(self, x_i=x_i, y_i=y_i, h_i=h_i, wd=wd, ws=ws,
+        def local_wind(self, x=None, y=None, h=None, wd=None,
+                       ws=None, time=False, wd_bin_size=None, ws_bins=None, **_):
+            lw = UniformSite.local_wind(self, x=x, y=y, h=h, wd=wd, ws=ws,
                                         wd_bin_size=wd_bin_size, ws_bins=ws_bins)
-            lw['TI_ilk'] = lw.TI_ilk + np.arange(len(x_i))[:, np.newaxis, np.newaxis] * .1
+            lw['TI_ilk'] = lw.TI_ilk + np.arange(len(x))[:, na, na] * .1
             return lw
 
     site = WTSite([1], 0.1)
@@ -113,20 +116,20 @@ def test_superposition_model_indices():
         return cls(site, NibeA0(), wake_deficitModel=NoWakeDeficit(),
                    superpositionModel=LinearSum(),
                    turbulenceModel=STF2017TurbulenceModel())
-    for wake_model in [get_wf_model(PropagateDownwind),
-                       get_wf_model(All2AllIterative)]:
+    for wfm in [get_wf_model(PropagateDownwind),
+                get_wf_model(All2AllIterative)]:
 
         # No wake (ct = 0), i.e. WS_eff == WS
-        TI_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [1, 1, 1], 0.0, 8.1)[1]
-        npt.assert_array_equal(TI_eff_ilk, TI_ilk)
+        TI_eff = wfm(x_i, y_i, h_i, type=[1, 1, 1], wd=0.0, ws=8.1).TI_eff
+        npt.assert_array_equal(TI_eff, TI_ilk)
 
         # full wake (CT=8/9)
         ref_TI_eff_ilk = TI_ilk + np.reshape([0, 0.33738364, np.sum([0.19369135, 0.21239116])], (3, 1, 1))
 
-        TI_eff_ilk = wake_model.calc_wt_interaction(x_i, y_i, h_i, [0, 0, 0], 0.0, 8.1)[1]
-        npt.assert_array_almost_equal(TI_eff_ilk, ref_TI_eff_ilk)
+        TI_eff = wfm(x_i, y_i, h_i, wd=0.0, ws=8.1).TI_eff
+        npt.assert_array_almost_equal(TI_eff, ref_TI_eff_ilk)
 
-        sim_res = wake_model(x_i, y_i, h_i, [0, 0, 0], 0.0, 8.1)
+        sim_res = wfm(x_i, y_i, h_i, [0, 0, 0], 0.0, 8.1)
         TI_eff_ilk = sim_res.flow_map(HorizontalGrid(x=[0], y=y_i, h=50)).TI_eff_xylk[:, 0]
 
         npt.assert_array_almost_equal(TI_eff_ilk, ref_TI_eff_ilk)
@@ -203,3 +206,44 @@ def test_turbulence_models_upstream(turbulenceModel):
     if 0:
         fm.plot_ti_map()
         plt.show()
+
+
+def test_XRLUTTurbulenceModel():
+    # setup site, turbines and wind farm model
+    site = IEA37Site(16)
+    windTurbines = IEA37_WindTurbines()
+
+    stf = STF2017TurbulenceModel()
+    x = np.linspace(-3000, 3000, 500)
+    y = np.linspace(-3000, 3000, 1000)
+    ct = np.linspace(0.1, 8 / 9, 50)
+    DW, CW = np.meshgrid(x, y)
+    kwargs = dict(D_src_il=np.array([[80]]),
+                  dw_ijlk=DW.flatten()[na, :, na, na],
+                  cw_ijlk=CW.flatten()[na, :, na, na],
+                  ct_ilk=ct[na, na],
+                  TI_ilk=site.ds.TI.values[na, na, na],
+                  WS_ilk=site.ds.ws.values[na, na])
+
+    output = stf.calc_added_turbulence(**kwargs
+                                       )
+    da = xr.DataArray(output.reshape(DW.shape + ct.shape),
+                      coords={'cw_ijlk': y, 'dw_ijlk': x, 'ct_ilk': ct})
+    xrLUTTurbulence = XRLUTTurbulenceModel(da)
+
+    x, y = site.initial_position.T
+    wfm_ref, wfm = [All2AllIterative(site, windTurbines,
+                                     wake_deficitModel=NOJDeficit(),
+                                     superpositionModel=SquaredSum(),
+                                     turbulenceModel=tm) for tm in [STF2017TurbulenceModel(), xrLUTTurbulence]]
+
+    res_ref, res = [w(x, y) for w in [wfm_ref, wfm]]
+    fm_ref, fm = [r.flow_map(wd=0) for r in [res_ref, res]]
+    if 0:
+        plt.title("%s, %s" % (wfm.__class__.__name__, wfm.turbulenceModel.__class__.__name__))
+        fm.plot_ti_map()
+        plt.show()
+
+    npt.assert_array_almost_equal(res_ref.TI_eff, res_ref.TI_eff, 3, err_msg=str(wfm))
+    # 0.32 is a high tolerance but due to the tophat-like turbulence profile
+    npt.assert_allclose(fm_ref.TI_eff, fm.TI_eff, atol=0.32)

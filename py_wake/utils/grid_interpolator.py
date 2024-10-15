@@ -14,8 +14,8 @@ class GridInterpolator(object):
             Interpolation coordinates
         V : array_like
             Interpolation data (more dimensions than coordinates is possible)
-        method : {'linear' or 'nearest} or None
-            Overrides self.method
+        method : {'linear' or 'nearest} or [{'linear' or 'nearest}, ...]
+            default interpolation method
         bounds : {'check', 'limit', 'ignore'}
             Specifies how bounds is handled:\n
             - 'check': bounds check is performed. An error is raised if interpolation point outside area
@@ -51,11 +51,13 @@ class GridInterpolator(object):
         ----------
         xp : array_like
             Interpolation points, shape=(n_points, interpolation_dimensions)
-        method : {'linear' or 'nearest} or None
+        method : {'linear' or 'nearest} or [{'linear' or 'nearest}, ...] or None
             Overrides self.method if not None
         bounds : {'check', 'limit', 'ignore'} or None
             Overrides self.bounds if not None
         """
+        if len(np.atleast_1d(xp)) == 0:
+            return np.array([])
         import numpy
         method = numpy.atleast_1d(method or self.method)
         assert all([m in ['linear', 'nearest'] for m in method]), 'method must be "linear" or "nearest"'
@@ -103,20 +105,21 @@ class GridInterpolator(object):
         if deg:
             v = (v + 180) % 360 - 180  # -180..180 > 0-360
 
-        xpif1 = 1 - xpif
-        # w = np.product([xpif10_.T[ui] for xpif10_, ui in zip(np.array([xpif1, xpif]).T, self.ui.T)], 0).T # slower
-        # w = np.product(np.take_along_axis(xpif10[:, :, na], self.ui[na, na], 0).squeeze(), 2)  # even slower
-
-        def mul_weight(weights, i):
-            if i == xpif.shape[1]:
-                return weights
-            else:
-                if linear[i]:
-                    return np.array([mul_weight(weights * xpif1[:, i], i + 1), mul_weight(weights * xpif[:, i], i + 1)])
+        for i, x in enumerate(zip((1 - xpif).T, xpif.T)):
+            if linear[i]:
+                if i == 0:
+                    w = np.array(x)
                 else:
-                    return np.array([mul_weight(weights * xpif1[:, i], i + 1)])
+                    w = w[..., na, :] * np.expand_dims(np.array(x), tuple(range(i)))
+            else:
+                if i == 0:
+                    w = x[0]
+                else:
+                    w = w * x[0]  # np.expand_dims(x[0], tuple(range(i)))
+        w = np.reshape(w, (-1, xpif.shape[0]))
 
-        w = np.reshape(mul_weight(1, 0), (-1, xpif.shape[0]))
+        # w = np.prod(np.array([xpif1, xpif])[ui, :, range(len(self.x))], 1) # slower
+        # w = np.product(np.take_along_axis(xpif10[:, :, na], self.ui[na, na], 0).squeeze(), 2)  # even slower
 
         res = np.moveaxis((w * v).sum(-2), -1, 0)
         if deg:

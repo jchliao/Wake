@@ -16,8 +16,8 @@ from scipy.interpolate._cubic import PchipInterpolator as scipy_PchipInterpolato
 
 from itertools import count
 from scipy.interpolate import UnivariateSpline as scipy_UnivariateSpline
-from scipy.special import erf as scipy_erf
-from autograd.scipy.special import erf as autograd_erf
+
+
 from py_wake.utils.numpy_utils import AutogradNumpy
 from autograd.numpy.numpy_vjps import unbroadcast_f
 
@@ -25,7 +25,8 @@ from autograd.numpy.numpy_vjps import unbroadcast_f
 def asarray(x, dtype=None, order=None):
     if isinstance(x, (ArrayBox)):
         return x
-    elif isinstance(x, DataArray) and isinstance(x.values, ArrayBox):
+    elif isinstance(x, DataArray) and isinstance(x.values, ArrayBox):  # pragma: no cover
+        # only needed or called with some versions of xarray
         return x.values
     if hasattr(x, '__cuda_array_interface__'):
         x = x.get()  # x is on GPU, move  to host
@@ -304,8 +305,10 @@ class UnivariateSpline(scipy_UnivariateSpline):
 
 def erf(z):
     if isinstance(z, ArrayBox):
+        from autograd.scipy.special import erf as autograd_erf
         return autograd_erf(z)
     else:
+        from scipy.special import erf as scipy_erf
         return scipy_erf(z)
 
 
@@ -351,6 +354,10 @@ def modf(i):
 
 def arctan2(y, x):
     if np.iscomplexobj(y) or np.iscomplexobj(x):
+        if np.shape(y) != np.shape(x):
+            shape = np.maximum(np.shape(x), np.shape(y))
+            x = np.broadcast_to(x, shape)
+            y = np.broadcast_to(y, shape)
         r = np.atleast_1d(np.sign(y.real) * np.pi / 2).astype(np.complex128)
         m = x.real != 0
         r[m] = np.arctan(np.atleast_1d(y)[m] / np.atleast_1d(x)[m])

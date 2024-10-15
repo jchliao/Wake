@@ -5,12 +5,80 @@ from py_wake import np
 from numpy import newaxis as na
 from py_wake.site._site import Site
 import warnings
+from py_wake.utils.grid_interpolator import GridInterpolator
 
 
 class Model():
     @property
     def args4model(self):
         return method_args(self.__call__)
+
+
+class XRLUTModel(Model):
+    """Model based on xarray.dataarray look-up table with linear interpolation"""
+
+    def __init__(self, da, get_input=None, get_output=None, method='linear', bounds='limit'):
+        """
+        Parameters
+        ----------
+        da : xarray.dataarray
+            dataarray containing lookup table.
+        get_input : function or None, optional
+            if None (default): The get_input method of XRDeficitModel is used. This option requires that the
+            names of the input dimensions matches names of the default PyWake keyword arguments, e.g. dw_ijlk, WS_ilk,
+            D_src_il, etc, or user-specified custom inputs
+            if function: The names of the input for the function should match the names of the default PyWake
+            keyword arguments, e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should output interpolation coordinates [x_ijlk, y_ijlk, ...], where (x,y,...) match
+            the order of the dimensions of the dataarray
+        get_output : function or None, optional
+            if None (default): The interpolated output is scaled with the local wind speed, WS_ilk,
+            or local effective wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>.
+            if function: The function should take the argument output_ijlk and an optional set of PyWake inputs. The
+            names of the PyWake inputs should match the names of the default PyWake keyword arguments,
+            e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should return deficit_ijlk
+        method : {'linear' or 'nearest} or [{'linear' or 'nearest}, ...]
+            interpolation method
+        bounds : {'limit', 'check', 'ignore'}
+            how to handle out-of-bounds coordinate interpolation, see GridInterpolator
+        """
+        self.da = da
+        self._args4model = getattr(self, '_args4model', set())
+        if get_input:
+            self.get_input = get_input
+        else:
+            self._args4model |= set(self.da.dims)
+        if get_output:
+            self.get_output = get_output
+        self._args4model |= (set(inspect.getfullargspec(self.get_input).args) |
+                             set(inspect.getfullargspec(self.get_output).args)) - {'self', 'output_ijlk'}
+
+        self.interp = GridInterpolator([da[k].values for k in da.dims], da.values, method=method, bounds=bounds)
+
+    @property
+    def args4model(self):
+        args4model = Model.args4model.fget(self)  # @UndefinedVariable
+        return args4model | set(self._args4model)
+
+    def get_input(self, **kwargs):
+        """Default get_input function. This function makes a list of interpolation coordinates based on the input
+        dimensions of the dataarray, which must have names that matches the names of the default PyWake
+        keyword arguments, e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs"""
+        return [np.expand_dims(kwargs[k], [i for i, d in enumerate('ijlk') if d not in k.split('_')[-1]])
+                for k in self.da.dims]
+
+    def get_output(self, output_ijlk, **kwargs):
+        """Default get_output function.
+        This function just returns the interpolated values"""
+        return output_ijlk
+
+    def __call__(self, **kwargs):
+        input_ijlk = self.get_input(**kwargs)
+        IJLK = tuple(np.max([inp.shape for inp in input_ijlk], 0))
+        output_ijlk = self.interp(np.array([np.broadcast_to(inp, IJLK).flatten()
+                                            for inp in input_ijlk]).T).reshape(IJLK)
+        return self.get_output(output_ijlk, **kwargs)
 
 
 class DeprecatedModel():
@@ -65,22 +133,25 @@ class RotorAvgAndGroundModelContainer():
 def get_exclude_dict():
     from py_wake.deficit_models.deficit_model import ConvectionDeficitModel, WakeDeficitModel,\
         BlockageDeficitModel
+    from py_wake.deficit_models.deficit_model import XRLUTDeficitModel
     from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, NodeRotorAvgModel
     from py_wake.wind_farm_models.engineering_models import EngineeringWindFarmModel, PropagateDownwind
 
     from py_wake.superposition_models import LinearSum
     from py_wake.deficit_models.noj import NOJDeficit
+    from py_wake.turbulence_models.turbulence_model import XRLUTTurbulenceModel
     from py_wake.ground_models.ground_models import NoGround
     from py_wake.site.jit_streamline_distance import JITStreamlineDistance
     return {
         "WindFarmModel": ([EngineeringWindFarmModel], [], PropagateDownwind),
-        "DeficitModel": ([ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel], [RotorAvgModel], NOJDeficit),
-        "WakeDeficitModel": ([ConvectionDeficitModel], [RotorAvgModel], NOJDeficit),
+        "DeficitModel": ([ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel, XRLUTDeficitModel],
+                         [RotorAvgModel], NOJDeficit),
+        "WakeDeficitModel": ([ConvectionDeficitModel, XRLUTDeficitModel], [RotorAvgModel], NOJDeficit),
         "RotorAvgModel": ([NodeRotorAvgModel], [], None),
         "SuperpositionModel": ([], [], LinearSum),
-        "BlockageDeficitModel": ([], [], None),
+        "BlockageDeficitModel": ([XRLUTDeficitModel], [], None),
         "DeflectionModel": ([], [], None),
-        "TurbulenceModel": ([], [], None),
+        "TurbulenceModel": ([XRLUTTurbulenceModel], [], None),
         "AddedTurbulenceSuperpositionModel": ([], [], None),
         "GroundModel": ([], [], NoGround),
         "Shear": ([], [], None),
@@ -93,7 +164,7 @@ def cls_in(A, cls_lst):
     return str(A) in map(str, cls_lst)
 
 
-def get_models(base_class):
+def get_models(base_class, exclude_None=False):
     if base_class is Site:
         from py_wake.examples.data.iea37._iea37 import IEA37Site
         from py_wake.examples.data.hornsrev1 import Hornsrev1Site
@@ -124,6 +195,8 @@ def get_models(base_class):
     if default is not None:
         model_lst.remove(model_lst[[m.__name__ for m in model_lst].index(default.__name__)])
     model_lst.insert(0, default)
+    if exclude_None and None in model_lst:
+        model_lst.remove(None)
     return model_lst
 
 
@@ -143,6 +216,9 @@ def get_signature(cls, kwargs={}, indent_level=0):
             arg_value = sig.parameters[n].default
             if 'object at' in str(arg_value):
                 arg_value = get_signature(arg_value.__class__, indent_level=(indent_level + 1, 0)[indent_level == 0])
+            elif '<function' in str(arg_value) and 'at 0x' in str(arg_value):
+                # arg_value = get_signature(arg_value, indent_level=(indent_level + 1, 0)[indent_level == 0])
+                arg_value = arg_value.__name__
             elif isinstance(arg_value, str):
                 arg_value = "'%s'" % arg_value
         else:
@@ -164,21 +240,23 @@ def get_signature(cls, kwargs={}, indent_level=0):
         return "%s(%s)" % (cls.__name__, arg_str)
 
 
-def get_model_input(wfm, x, y, ws=10, wd=270, yaw=[[[0]]], tilt=[[[0]]]):
+def get_model_input(wfm, x, y, ws=10, wd=270, **kwargs):
     ws, wd = [np.atleast_1d(v) for v in [ws, wd]]
     x, y = map(np.asarray, [x, y])
-    wfm.site.distance.setup(src_x_i=[0], src_y_i=[0], src_h_i=[0],
+    wfm.site.distance.setup(src_x_ilk=[[[0]]], src_y_ilk=[[[0]]], src_h_ilk=[[[0]]],
                             dst_xyh_j=(x, y, x * 0))
-    dw_ijl, hcw_ijl, dh_ijl = wfm.site.distance(WD_il=wd[na])
-    sim_res = wfm([0], [0], ws=ws, wd=wd, yaw=yaw)
+    dw_ijlk, hcw_ijlk, dh_ijlk = wfm.site.distance(wd_l=wd)
+    sim_res = wfm([0], [0], ws=ws, wd=wd, **kwargs)
 
-    args = {'dw_ijl': dw_ijl, 'hcw_ijl': hcw_ijl, 'dh_ijl': dh_ijl,
+    args = {'dw_ijlk': dw_ijlk, 'hcw_ijlk': hcw_ijlk, 'dh_ijlk': dh_ijlk,
             'D_src_il': np.atleast_1d(wfm.windTurbines.diameter())[na]}
     args.update({k: sim_res[n].ilk() for k, n in [('yaw_ilk', 'yaw'),
                                                   ('tilt_ilk', 'tilt'),
                                                   ('WS_ilk', 'WS'),
                                                   ('WS_eff_ilk', 'WS_eff'),
-                                                  ('ct_ilk', 'CT')]})
+                                                  ('ct_ilk', 'CT')]
+                 if n in sim_res})
+    args['IJLK'] = (1, len(x), len(wd), len(ws))
     return args
 
 
@@ -198,9 +276,8 @@ def check_model(model, cls, arg_name=None, accept_None=True):
         raise ValueError(s + f', but is a {model.__class__.__name__} instance')
 
 
-def fix_shape(arr, shape_or_arr_to_match, allow_number=False, allow_None=False):
-    if allow_None and arr is None:
-        return arr
+def fix_shape(arr, shape_or_arr_to_match, allow_number=False):
+
     if allow_number and isinstance(arr, (int, float)):
         return arr
 
@@ -209,7 +286,7 @@ def fix_shape(arr, shape_or_arr_to_match, allow_number=False, allow_None=False):
         shape = shape_or_arr_to_match
     else:
         shape = np.asarray(shape_or_arr_to_match).shape
-    return np.broadcast_to(arr.reshape(arr.shape + (1,) * (len(shape) - len(arr.shape))), shape)
+    return np.broadcast_to(np.expand_dims(arr, tuple(range(len(arr.shape), len(shape)))), shape)
 
 
 def method_args(method):

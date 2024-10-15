@@ -2,8 +2,10 @@ from abc import ABC, abstractmethod
 from py_wake import np
 from numpy import newaxis as na
 from py_wake.utils.gradients import cabs
-from py_wake.utils.model_utils import method_args, RotorAvgAndGroundModelContainer
+from py_wake.utils.model_utils import method_args, RotorAvgAndGroundModelContainer, XRLUTModel
 from py_wake.superposition_models import WeightedSum
+from py_wake.utils.grid_interpolator import GridInterpolator
+import inspect
 
 
 class DeficitModel(ABC, RotorAvgAndGroundModelContainer):
@@ -23,7 +25,8 @@ class DeficitModel(ABC, RotorAvgAndGroundModelContainer):
     def args4deficit(self):
         args4deficit = RotorAvgAndGroundModelContainer.args4model.fget(self)  # @UndefinedVariable
         args4deficit |= method_args(self.calc_deficit)
-        args4deficit |= method_args(self.calc_deficit_downwind)
+        if hasattr(self, 'calc_deficit_downwind'):
+            args4deficit |= method_args(self.calc_deficit_downwind)
         args4deficit |= method_args(self._calc_layout_terms)
         args4deficit |= self.additional_args
 
@@ -49,16 +52,16 @@ class DeficitModel(ABC, RotorAvgAndGroundModelContainer):
         deficit_jlk : array_like
         """
 
-    def calc_deficit_downwind(self, yaw_ilk, **kwargs):
-        if np.any(yaw_ilk != 0):
-            deficit_normal = self.calc_deficit(yaw_ilk=yaw_ilk, **kwargs)
-            return deficit_normal
-            return np.cos(yaw_ilk[:, na]) * deficit_normal
-        else:
-            return self.calc_deficit(yaw_ilk=yaw_ilk, **kwargs)
+    # def calc_deficit_downwind(self, yaw_ilk, **kwargs):
+    #     if np.any(yaw_ilk != 0):
+    #         deficit_normal = self.calc_deficit(yaw_ilk=yaw_ilk, **kwargs)
+    #         return deficit_normal
+    #         return np.cos(yaw_ilk[:, na]) * deficit_normal
+    #     else:
+    #         return self.calc_deficit(yaw_ilk=yaw_ilk, **kwargs)
 
     def __call__(self, **kwargs):
-        return self.wrap(self.calc_deficit_downwind)(**kwargs)
+        return self.wrap(self.calc_deficit)(**kwargs)
 
     def calc_layout_terms(self, **kwargs):
         return self.wrap(self._calc_layout_terms, '_calc_layout_terms')(**kwargs)
@@ -148,3 +151,110 @@ class ConvectionDeficitModel(WakeDeficitModel):
         sigma_sqr_ijlk : array_like
             Squared wake width of i'th turbine at j
         """
+
+
+class XRLUTDeficitModel(WakeDeficitModel, BlockageDeficitModel, XRLUTModel):
+    """Deficit model based on xarray.dataarray look-up table with linear interpolation"""
+
+    def __init__(self, da, get_input=None, get_output=None,
+                 method='linear', bounds='limit',
+                 rotorAvgModel=None, groundModel=None, use_effective_ws=True, use_effective_ti=False):
+        """
+        Parameters
+        ----------
+        da : xarray.dataarray
+            dataarray containing lookup table.
+        get_input : function or None, optional
+            if None (default): The get_input method of XRDeficitModel is used. This option requires that the
+            names of the input dimensions matches names of the default PyWake keyword arguments, e.g. dw_ijlk, WS_ilk,
+            D_src_il, etc, or user-specified custom inputs
+            if function: The names of the input for the function should match the names of the default PyWake
+            keyword arguments, e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should output interpolation coordinates [x_ijlk, y_ijlk, ...], where (x,y,...) match
+            the order of the dimensions of the dataarray
+        get_output : function or None, optional
+            if None (default): The interpolated output is scaled with the local wind speed, WS_ilk,
+            or local effective wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>.
+            if function: The function should take the argument output_ijlk and an optional set of PyWake inputs. The
+            names of the PyWake inputs should match the names of the default PyWake keyword arguments,
+            e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should return deficit_ijlk
+        method : {'linear' or 'nearest} or [{'linear' or 'nearest}, ...]
+            interpolation method
+        bounds : {'limit', 'check', 'ignore'}
+            how to handle out-of-bounds coordinate interpolation, see GridInterpolator
+        """
+        XRLUTModel.__init__(self, da, get_input, get_output, method=method, bounds=bounds)
+        BlockageDeficitModel.__init__(self, upstream_only=True, rotorAvgModel=rotorAvgModel, groundModel=groundModel)
+        WakeDeficitModel.__init__(self, rotorAvgModel, groundModel, use_effective_ws, use_effective_ti)
+
+    @property
+    def args4deficit(self):
+        return XRLUTModel.args4model.fget(self) | WakeDeficitModel.args4deficit.fget(self)
+
+    def get_output(self, output_ijlk, **kwargs):
+        """Default get_output function.
+        This function just scales the interpolated values with the local wind speed, WS_ilk, or local effective
+        wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>"""
+        return output_ijlk * kwargs[self.WS_key][:, na]
+
+    def calc_deficit(self, **kwargs):
+        return XRLUTModel.__call__(self, **kwargs)
+
+
+class SurrogateDeficitModel(WakeDeficitModel, BlockageDeficitModel):
+    """Deficit model based on py_wake.utils.tensorflow_surrogate_utils.TensorFlowModel"""
+
+    def __init__(self, surrogateModel, get_input, get_output=None,
+                 rotorAvgModel=None, groundModel=None, use_effective_ws=True, use_effective_ti=False):
+        """
+        Parameters
+        ----------
+        surrogateModel : SurrogateModel
+            Surrogate model, e.g. a TensorFlowModel
+        get_input : function or None, optional
+            if None (default): The get_input method of XRDeficitModel is used. This option requires that the
+            names of the input dimensions matches names of the default PyWake keyword arguments, e.g. dw_ijlk, WS_ilk,
+            D_src_il, etc, or user-specified custom inputs
+            if function: The names of the input for the function should match the names of the default PyWake
+            keyword arguments, e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should output interpolation coordinates [x_ijlk, y_ijlk, ...], where (x,y,...) match
+            the order of the dimensions of the dataarray
+        get_output : function or None, optional
+            if None (default): The interpolated output is scaled with the local wind speed, WS_ilk,
+            or local effective wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>.
+            if function: The function should take the argument output_ijlk and an optional set of PyWake inputs. The
+            names of the PyWake inputs should match the names of the default PyWake keyword arguments,
+            e.g. dw_ijlk, WS_ilk, D_src_il, etc, or user-specified custom inputs.
+            The function should return deficit_ijlk
+        """
+        BlockageDeficitModel.__init__(self, upstream_only=True, rotorAvgModel=rotorAvgModel, groundModel=groundModel)
+        WakeDeficitModel.__init__(self, rotorAvgModel, groundModel, use_effective_ws, use_effective_ti)
+        self.surrogateModel = surrogateModel
+        self.get_input = get_input
+        if get_output:
+            self.get_output = get_output
+        self._args4model = (set(inspect.getfullargspec(self.get_input).args) |
+                            set(inspect.getfullargspec(self.get_output).args)) - {'self', 'output_ijlk'}
+
+    @property
+    def args4deficit(self):
+        return WakeDeficitModel.args4deficit.fget(self) | set(self._args4model)
+
+    def get_output(self, output_ijlk, **kwargs):
+        """Default get_output function.
+        This function just scales the surrogate values with the local wind speed, WS_ilk, or local effective
+        wind speed, WS_eff_ilk, depending on the value of <use_effective_ws>"""
+        return output_ijlk * kwargs[self.WS_key][:, na]
+
+    def calc_deficit(self, **kwargs):
+        inputs = self.get_input(**kwargs)
+        max_dim = max([len(v.shape) for v in inputs])
+        shape = np.max([(v.shape + (1,) * max_dim)[:max_dim] for v in inputs], 0)
+        inputs = np.array([np.broadcast_to(v, shape).ravel() for v in inputs]).T
+        deficit = self.get_output(self.surrogateModel.predict_output(inputs).reshape(shape), **kwargs)
+        return deficit
+
+    def wake_radius(self, D_src_il, dw_ijlk, **_):
+        # Set at twice the source radius for now
+        return np.zeros_like(dw_ijlk) + D_src_il[:, na, :, na]

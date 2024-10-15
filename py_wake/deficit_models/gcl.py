@@ -1,6 +1,5 @@
 from py_wake import np
-from py_wake.deficit_models import DeficitModel
-from py_wake.deficit_models.deficit_model import WakeDeficitModel
+from py_wake.deficit_models.deficit_model import DeficitModel, WakeDeficitModel
 from py_wake.wind_farm_models.engineering_models import PropagateDownwind
 from py_wake.superposition_models import LinearSum
 from numpy import newaxis as na
@@ -182,7 +181,7 @@ class GCLDeficit(WakeDeficitModel):
         dw_ijlk_gt0 = np.maximum(dw_ijlk, eps)
         R_src_il = D_src_il / 2.
         dU = -get_dU(x=dw_ijlk_gt0, r=cw_ijlk, R=R_src_il[:, na, :, na], CT=ct_ilk[:, na], TI=TI_ilk[:, na])
-        return WS_ilk[:, na] * dU * (dw_ijlk > eps)
+        return WS_ilk[:, na] * dU
 
 
 class GCL(PropagateDownwind):

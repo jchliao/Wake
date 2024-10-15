@@ -14,19 +14,26 @@ class FlowBox(xr.Dataset):
         self.windFarmModel = self.simulationResult.windFarmModel
         lw_j = localWind_j
         wd, ws = lw_j.wd, lw_j.ws
+        time = 'time' in simulationResult
 
         if X is None and Y is None and H is None:
             coords = localWind_j.coords
             X = localWind_j.i
         else:
-            coords = {'x': X[0, :, 0], 'y': Y[:, 0, 0], 'h': H[0, 0, :], 'wd': wd, 'ws': ws}
+            coords = {'x': X[0, :, 0], 'y': Y[:, 0, 0], 'h': H[0, 0, :]}
+            if time:
+                coords['time'] = lw_j.coords['time']
+        coords.update({k: (dep, v, {'Description': d}) for k, dep, v, d in [
+                          ('wd', ('wd', 'time')[time], wd, 'Ambient reference wind direction [deg]'),
+                          ('ws', ('ws', 'time')[time], ws, 'Ambient reference wind speed [m/s]')]})
 
         def get_da(arr_jlk):
             if len(X.shape) == 1:
                 return ilk2da(arr_jlk, coords)
             else:
-                return xr.DataArray(arr_jlk.reshape(X.shape + (len(wd), len(ws))),
-                                    coords, dims=['y', 'x', 'h', 'wd', 'ws'])
+                shape = [X.shape + (len(wd), len(ws)), X.shape + (len(wd), )][time]
+                dims = ['y', 'x', 'h'] + [['wd', 'ws'], ['time']][time]
+                return xr.DataArray(arr_jlk.reshape(shape), coords, dims)
         JLK = WS_eff_jlk.shape
         xr.Dataset.__init__(self, data_vars={k: get_da(np.broadcast_to(v, JLK)) for k, v in [
             ('WS_eff', WS_eff_jlk), ('TI_eff', TI_eff_jlk),
@@ -154,7 +161,6 @@ class FlowMap(FlowBox):
             if True (default), lines/circles showing the wind turbine rotors are plotted
         ax : pyplot or matplotlib axes object, default None
         """
-        import matplotlib.pyplot as plt
         if cmap is None:
             cmap = 'Blues_r'
         if ax is None:
@@ -165,12 +171,12 @@ class FlowMap(FlowBox):
                 y = self.y.values
                 x = np.zeros_like(y) + self.plane[1]
                 z = self.simulationResult.windFarmModel.site.elevation(x, y)
-                c = ax.contourf(self.X, self.Y + z, data.isel(x=0), levels=levels, cmap=cmap)
+                c = ax.contourf(self.X / n, (self.Y + z) / n, data.isel(x=0), levels=levels, cmap=cmap)
             elif self.plane[0] == 'XZ':
                 x = self.x.values
                 y = np.zeros_like(x) + self.plane[1]
                 z = self.simulationResult.windFarmModel.site.elevation(x, y)
-                c = ax.contourf(self.X, self.Y + z, data.isel(y=0), levels=levels, cmap=cmap)
+                c = ax.contourf(self.X / n, (self.Y + z) / n, data.isel(y=0), levels=levels, cmap=cmap)
 
             if plot_colorbar:
                 plt.colorbar(c, label=clabel, ax=ax)
@@ -179,45 +185,66 @@ class FlowMap(FlowBox):
             x = np.zeros_like(y) + self.plane[1]
             z = self.simulationResult.windFarmModel.site.elevation(x, y)
             ax.plot(y / n, z / n, 'k')
-        else:
+        elif self.plane[0] == 'XY':
+
             # xarray gives strange levels
             # c = data.isel(h=0).plot(levels=levels, cmap=cmap, ax=ax, add_colorbar=plot_colorbar)
-            c = ax.contourf(self.X / n, self.Y / n, data.isel(h=0).data, levels=levels, cmap=cmap)
+            c = ax.contourf(self.X / n, self.Y / n, data.squeeze().values, levels=levels, cmap=cmap)
             if plot_colorbar:
                 plt.colorbar(c, label=clabel, ax=ax)
+        else:
+            raise NotImplementedError(
+                f"Plot not supported for FlowMaps based on Points. Use XYGrid, YZGrid or XZGrid instead")
 
         if plot_windturbines:
             self.plot_windturbines(normalize_with=normalize_with, ax=ax)
-
+        plt.axis('equal')
         return c
 
     def plot_windturbines(self, normalize_with=1, ax=None):
         fm = self.windFarmModel
 
-        def get(k):
-            v = self.simulationResult[k]
-            if 'wd' in v.dims:
-                v = v.sel(wd=self.wd[0])
-            if 'ws' in v.dims:
-                v = v.mean(['ws'])
-            return v.data
-
-        yaw, tilt = get('yaw'), get('tilt')
-
         x_i, y_i = self.simulationResult.x.values, self.simulationResult.y.values
         type_i = self.simulationResult.type.data
         if self.plane[0] in ['XZ', "YZ"]:
             h_i = self.simulationResult.h.values
-            z_i = self.simulationResult.windFarmModel.site.elevation(x_i, y_i)
-            if self.plane[0] == 'XZ':
-                fm.windTurbines.plot_yz(x_i, z_i, h_i, types=type_i, wd=self.wd - 90, yaw=yaw, tilt=tilt,
-                                        normalize_with=normalize_with, ax=ax)
-            else:
-                fm.windTurbines.plot_yz(y_i, z_i, h_i, types=type_i, wd=self.wd, yaw=yaw, tilt=tilt,
-                                        normalize_with=normalize_with, ax=ax)
+            x_ilk, y_ilk = self.simulationResult.x.ilk(), self.simulationResult.y.ilk()
+
+            z_ilk = self.simulationResult.windFarmModel.site.elevation(x_ilk, y_ilk)
+            for l in range(x_ilk.shape[1]):
+                for k in range(x_ilk.shape[2]):
+
+                    wd = self.wd.values[l] - 90
+
+                    def get(n):
+                        shape = (len(x_ilk),
+                                 len(np.atleast_1d(self.simulationResult.wd)),
+                                 len(np.atleast_1d(self.simulationResult.ws)))
+                        if n not in self.simulationResult:
+                            return 0
+                        v = self.simulationResult[n].ilk(shape)
+                        return v[:, l, k]
+                    yaw, tilt = get('yaw'), get('tilt')
+                    if self.plane[0] == 'XZ':
+                        fm.windTurbines.plot_yz(x_ilk[:, l, k], z_ilk[:, l, k], h_i, types=type_i, wd=wd, yaw=yaw, tilt=tilt,
+                                                normalize_with=normalize_with, ax=ax)
+                    else:
+                        fm.windTurbines.plot_yz(y_i, z_ilk[:, l, k], h_i, types=type_i, wd=self.wd, yaw=yaw, tilt=tilt,
+                                                normalize_with=normalize_with, ax=ax)
         else:  # self.plane[0] == "XY":
+            def get(k):
+                if k not in self.simulationResult:
+                    return 0
+                v = self.simulationResult[k]
+                if 'wd' in v.dims:
+                    v = v.sel(wd=self.wd[0])
+                if 'ws' in v.dims:
+                    v = v.mean(['ws'])
+                return v.data
+
+            yaw, tilt = get('yaw'), get('tilt')
             fm.windTurbines.plot_xy(x_i, y_i, type_i,
-                                    wd=self.wd, yaw=yaw, tilt=tilt, normalize_with=normalize_with, ax=ax)
+                                    wd=self.wd.values, yaw=yaw, tilt=tilt, normalize_with=normalize_with, ax=ax)
 
     def plot_wake_map(self, levels=100, cmap=None, plot_colorbar=True, plot_windturbines=True,
                       normalize_with=1, ax=None):
@@ -238,11 +265,15 @@ class FlowMap(FlowBox):
             if True (default), lines/circles showing the wind turbine rotors are plotted
         ax : pyplot or matplotlib axes object, default None
         """
-        return self.plot((self.WS_eff * self.P / self.P.sum(['wd', 'ws'])).sum(['wd', 'ws']), clabel='wind speed [m/s]',
+        sum_dims = [d for d in ['wd', 'time', 'ws'] if d in self.P.dims]
+        WS_eff = (self.WS_eff * self.P / self.P.sum(sum_dims)).sum(sum_dims)
+
+        return self.plot(WS_eff, clabel='wind speed [m/s]',
                          levels=levels, cmap=cmap, plot_colorbar=plot_colorbar,
                          plot_windturbines=plot_windturbines, normalize_with=normalize_with, ax=ax)
 
-    def plot_ti_map(self, levels=100, cmap=None, plot_colorbar=True, plot_windturbines=True, ax=None):
+    def plot_ti_map(self, levels=100, cmap=None, plot_colorbar=True, plot_windturbines=True,
+                    normalize_with=1, ax=None):
         """Plot effective turbulence intensity contourf map
 
         Parameters
@@ -265,7 +296,7 @@ class FlowMap(FlowBox):
             cmap = 'Blues'
         c = self.plot(self.TI_eff.mean(['wd', 'ws']), clabel="Turbulence intensity [-]",
                       levels=levels, cmap=cmap, plot_colorbar=plot_colorbar,
-                      plot_windturbines=plot_windturbines, ax=ax)
+                      plot_windturbines=plot_windturbines, normalize_with=normalize_with, ax=ax)
 
         return c
 
@@ -306,8 +337,8 @@ class FlowMap(FlowBox):
 
         from py_wake.utils.model_utils import get_model_input
         kwargs = get_model_input(self.windFarmModel, X.flatten(), Y.flatten(), ws=self.ws, wd=self.wd,
-                                 yaw=self.simulationResult.yaw.ilk())
-        dw, hcw, dh = self.windFarmModel.deflectionModel.calc_deflection(**kwargs)
+                                 yaw=self.simulationResult.yaw.ilk(), tilt=self.simulationResult.tilt.ilk())
+        hcw = self.windFarmModel.deflectionModel.calc_deflection(**kwargs)[1]
         Yp = -hcw[0, :, 0, 0].reshape(X.shape)
         ax = ax or plt.gca()
         X, Y, Yp = [v / normalize_with for v in [X, Y, Yp]]
@@ -408,8 +439,8 @@ class YZGrid(Grid):
     def __call__(self, x_i, y_i, h_i, d_i):
         # setup horizontal X,Y grid
         def f(x, N=self.resolution, ext=self.extend):
-            ext *= max(1000, (max(x) - min(x)))
-            return np.linspace(min(x) - ext, max(x) + ext, N)
+            ext *= max(1000, (np.max(x) - np.min(x)))
+            return np.linspace(np.min(x) - ext, np.max(x) + ext, N)
         x, y, z = self.x, self.y, self.z
         if y is None:
             y = f(y_i)
@@ -451,8 +482,8 @@ class XZGrid(YZGrid):
     def __call__(self, x_i, y_i, h_i, d_i):
         # setup horizontal X,Y grid
         def f(x, N=self.resolution, ext=self.extend):
-            ext *= max(1000, (max(x) - min(x)))
-            return np.linspace(min(x) - ext, max(x) + ext, N)
+            ext *= max(1000, (np.max(x) - np.min(x)))
+            return np.linspace(np.min(x) - ext, np.max(x) + ext, N)
         x, y, z = self.x, self.y, self.z
         if x is None:
             x = f(x_i)
