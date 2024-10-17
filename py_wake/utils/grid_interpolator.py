@@ -100,7 +100,7 @@ class GridInterpolator(object):
         ui = ui.reshape((-1, len(self.x)))
         indexes = (ui.T[:, :, na] + xpi0.T[:, na])
 
-        indexes = np.minimum(indexes, (self.n - 1)[:, na, na], dtype=int)
+        indexes = np.minimum(indexes.astype(int), (self.n - 1)[:, na, na], dtype=int)
         v = np.moveaxis(self.V[tuple(indexes)], [0, 1], [-2, -1])
         if deg:
             v = (v + 180) % 360 - 180  # -180..180 > 0-360

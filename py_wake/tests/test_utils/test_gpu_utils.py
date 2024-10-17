@@ -40,3 +40,8 @@ if gpu_utils.cupy_found:
         aep_gpu, t_gpu  = timeit(wfm.aep)(x, y)
         npt.assert_almost_equal(aep_cpu, aep_gpu)
         assert t_gpu < t_cpu
+        # MUST do this to continue test runtime with numpy
+        np.set_backend(numpy)
+
+    # TODO: most of the PyWake is still NOT compatible with cupy;
+    # only AEP calculation is implemented and tested properly

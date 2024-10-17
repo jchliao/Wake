@@ -75,6 +75,7 @@ class interp_ilk():
                 return data, None
             c, v = coords[name], var[name].data
             indices = None
+            if hasattr(c, '_value'): c = c._value
             if ip_dims and ip_dims[-1] == name and len(set(c.tolist()) - set(np.atleast_1d(v).tolist())) == 0:
                 # all coordinates in var, no need to interpolate
                 ip_dims.remove(name)
