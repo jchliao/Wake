@@ -418,7 +418,7 @@ class SimulationResult(xr.Dataset):
         if 'time' in lw:
             coords['time'] = ('time', lw.time)
 
-        ilk_dims = np.array((['wt', 'wd', 'ws'], ['wt', 'time'])['time' in lw], dtype=np.str_)
+        ilk_dims = (['wt', 'wd', 'ws'], ['wt', 'time'])['time' in lw]
         data_vars = {k: (ilk_dims, (v, v[:, :, 0])['time' in lw], {'Description': d})
                      for k, v, d in [('WS_eff', WS_eff_ilk, 'Effective local wind speed [m/s]'),
                                      ('TI_eff', np.zeros_like(WS_eff_ilk) + TI_eff_ilk,

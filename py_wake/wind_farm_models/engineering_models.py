@@ -4,14 +4,13 @@ from py_wake import np
 from py_wake.superposition_models import SuperpositionModel, LinearSum, WeightedSum, CumulativeWakeSum
 from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
 from py_wake.deflection_models.deflection_model import DeflectionModel
-from py_wake.utils.gradients import cabs
 from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, RotorCenter, NodeRotorAvgModel
 from py_wake.turbulence_models.turbulence_model import TurbulenceModel
 from py_wake.deficit_models.deficit_model import ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel
 from tqdm import tqdm
 from py_wake.wind_turbines._wind_turbines import WindTurbines
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.gradients import hypot
+from py_wake.utils.gradients import hypot, cabs, minimum
 import warnings
 from py_wake.input_modifier_models.input_modifier_model import InputModifierModel
 from py_wake.deficit_models.no_wake import NoWakeDeficit
@@ -991,7 +990,7 @@ class All2AllIterative(EngineeringWindFarmModel):
             # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
             # this helps to converge
             # WS_eff_ilk[ioff] = np.minimum(WS_eff_ilk[ioff], WS_eff_ilk_last[ioff])
-            WS_eff_ilk = np.minimum(WS_eff_ilk, WS_eff_ilk_last, out=WS_eff_ilk, where=ioff)
+            WS_eff_ilk = minimum(WS_eff_ilk, WS_eff_ilk_last, out=WS_eff_ilk, where=ioff)
 
             if self.turbulenceModel:
                 add_turb_ijlk = self.turbulenceModel(**model_kwargs)

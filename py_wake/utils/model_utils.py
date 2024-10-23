@@ -135,14 +135,14 @@ class RotorAvgAndGroundModelContainer():
 def get_exclude_dict():
     from py_wake.deficit_models.deficit_model import ConvectionDeficitModel, WakeDeficitModel,\
         BlockageDeficitModel
-    from py_wake.deficit_models.deficit_model import XRLUTDeficitModel
+    from py_wake.deficit_models.deficit_model import XRLUTDeficitModel, SurrogateDeficitModel
     from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, NodeRotorAvgModel
     from py_wake.wind_farm_models.engineering_models import EngineeringWindFarmModel, PropagateDownwind
     from py_wake.deflection_models.deflection_model import DeflectionIntegrator
 
     from py_wake.superposition_models import LinearSum
     from py_wake.deficit_models.noj import NOJDeficit
-    from py_wake.turbulence_models.turbulence_model import XRLUTTurbulenceModel
+    from py_wake.turbulence_models.turbulence_model import XRLUTTurbulenceModel, SurrogateTurbulenceModel
     from py_wake.ground_models.ground_models import NoGround
     from py_wake.site.jit_streamline_distance import JITStreamlineDistance
     return {
@@ -150,12 +150,12 @@ def get_exclude_dict():
         "EngineeringWindFarmModel": ([], [], PropagateDownwind),
         "DeficitModel": ([ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel, XRLUTDeficitModel],
                          [RotorAvgModel], NOJDeficit),
-        "WakeDeficitModel": ([ConvectionDeficitModel, XRLUTDeficitModel], [RotorAvgModel], NOJDeficit),
+        "WakeDeficitModel": ([ConvectionDeficitModel, XRLUTDeficitModel, SurrogateDeficitModel], [RotorAvgModel], NOJDeficit),
         "RotorAvgModel": ([NodeRotorAvgModel], [], None),
         "SuperpositionModel": ([], [], LinearSum),
-        "BlockageDeficitModel": ([XRLUTDeficitModel], [], None),
+        "BlockageDeficitModel": ([XRLUTDeficitModel, SurrogateDeficitModel], [], None),
         "DeflectionModel": ([DeflectionIntegrator], [], None),
-        "TurbulenceModel": ([XRLUTTurbulenceModel], [], None),
+        "TurbulenceModel": ([XRLUTTurbulenceModel, SurrogateTurbulenceModel], [], None),
         "AddedTurbulenceSuperpositionModel": ([], [], None),
         "GroundModel": ([], [], NoGround),
         "Shear": ([], [], None),
