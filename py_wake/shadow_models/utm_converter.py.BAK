@@ -1,0 +1,249 @@
+import numpy as np
+
+class UTMConverter:
+    """Handles conversions between UTM coordinates and latitude/longitude."""
+    
+    # UTM scale factor
+    K0 = 0.9996
+    
+    # WGS84 ellipsoid parameters
+    R = 6378137  # Earth's radius in meters
+    E = 0.00669438  # Eccentricity squared
+    E2 = E * E
+    E3 = E2 * E
+    E_P2 = E / (1 - E)
+    
+    # Derived constants
+    SQRT_E = np.sqrt(1 - E)
+    _E = (1 - SQRT_E) / (1 + SQRT_E)
+    _E2 = _E * _E
+    _E3 = _E2 * _E
+    _E4 = _E3 * _E
+    _E5 = _E4 * _E
+    
+    # Meridian distance constants
+    M1 = (1 - E / 4 - 3 * E2 / 64 - 5 * E3 / 256)
+    M2 = (3 * E / 8 + 3 * E2 / 32 + 45 * E3 / 1024)
+    M3 = (15 * E2 / 256 + 45 * E3 / 1024)
+    M4 = (35 * E3 / 3072)
+    
+    # Coefficient constants
+    P2 = (3 / 2 * _E - 27 / 32 * _E3 + 269 / 512 * _E5)
+    P3 = (21 / 16 * _E2 - 55 / 32 * _E4)
+    P4 = (151 / 96 * _E3 - 417 / 128 * _E5)
+    P5 = (1097 / 512 * _E4)
+    
+    # UTM zone letters
+    ZONE_LETTERS = "CDEFGHJKLMNPQRSTUVWXX"
+    
+    class OutOfRangeError(Exception):
+        """Raised when coordinates are outside valid ranges."""
+        pass
+    
+    @staticmethod
+    def mod_angle(value):
+        """Returns angle in radians to be between -pi and pi"""
+        return (value + np.pi) % (2 * np.pi) - np.pi
+
+    @classmethod
+    def latitude_to_zone_letter(cls, latitude):
+        """Convert latitude to UTM zone letter."""
+        if isinstance(latitude, (list, tuple, np.ndarray)):
+            return [cls.ZONE_LETTERS[int(lat + 80) >> 3] if -80 <= lat <= 84 else None 
+                   for lat in latitude]
+        else:
+            if -80 <= latitude <= 84:
+                return cls.ZONE_LETTERS[int(latitude + 80) >> 3]
+            return None
+
+    @staticmethod
+    def zone_number_to_central_longitude(zone_number):
+        """Calculate the central longitude for a UTM zone number."""
+        return (zone_number - 1) * 6 - 180 + 3
+
+    @classmethod
+    def check_valid_zone(cls, zone_number, zone_letter):
+        """Validate UTM zone number and letter."""
+        if not 1 <= zone_number <= 60:
+            raise cls.OutOfRangeError('zone number out of range (must be between 1 and 60)')
+
+        if zone_letter:
+            zone_letter = zone_letter.upper()
+            if not 'C' <= zone_letter <= 'X' or zone_letter in ['I', 'O']:
+                raise cls.OutOfRangeError('zone letter out of range (must be between C and X)')
+    
+    @classmethod
+    def to_latlon(cls, easting, northing, zone_number, zone_letter=None, northern=None):
+        """Convert UTM coordinates to latitude/longitude"""
+        if not zone_letter and northern is None:
+            raise ValueError('either zone_letter or northern needs to be set')
+
+        # Convert inputs to numpy arrays
+        easting = np.atleast_1d(easting)
+        northing = np.atleast_1d(northing)
+        zone_number = np.atleast_1d(zone_number)
+
+        if isinstance(zone_letter, (list, tuple)):
+            northern = np.array([lett >= 'N' for lett in zone_letter])
+        elif zone_letter:
+            northern = zone_letter >= 'N'
+
+        x = easting - 500000
+        y = np.where(northern, northing, northing - 10000000)
+
+        m = y / cls.K0
+        mu = m / (cls.R * cls.M1)
+
+        p_rad = (mu +
+                cls.P2 * np.sin(2 * mu) +
+                cls.P3 * np.sin(4 * mu) +
+                cls.P4 * np.sin(6 * mu) +
+                cls.P5 * np.sin(8 * mu))
+
+        p_sin = np.sin(p_rad)
+        p_sin2 = p_sin * p_sin
+        p_cos = np.cos(p_rad)
+        p_tan = p_sin / p_cos
+        p_tan2 = p_tan * p_tan
+        p_tan4 = p_tan2 * p_tan2
+
+        ep_sin = 1 - cls.E * p_sin2
+        ep_sin_sqrt = np.sqrt(1 - cls.E * p_sin2)
+
+        n = cls.R / ep_sin_sqrt
+        r = (1 - cls.E) / ep_sin
+
+        c = cls.E_P2 * p_cos**2
+        c2 = c * c
+
+        d = x / (n * cls.K0)
+        d2 = d * d
+        d3 = d2 * d
+        d4 = d3 * d
+        d5 = d4 * d
+        d6 = d5 * d
+
+        latitude = (p_rad - (p_tan / r) *
+                (d2 / 2 - d4 / 24 * (5 + 3 * p_tan2 + 10 * c - 4 * c2 - 9 * cls.E_P2)) +
+                d6 / 720 * (61 + 90 * p_tan2 + 298 * c + 45 * p_tan4 - 252 * cls.E_P2 - 3 * c2))
+
+        longitude = (d - d3 / 6 * (1 + 2 * p_tan2 + c) +
+                    d5 / 120 * (5 - 2 * c + 28 * p_tan2 - 3 * c2 + 8 * cls.E_P2 + 24 * p_tan4)) / p_cos
+
+        longitude = cls.mod_angle(longitude + np.radians(cls.zone_number_to_central_longitude(zone_number)))
+
+        return np.degrees(latitude), np.degrees(longitude)
+
+    @classmethod
+    def from_latlon(cls, latitude, longitude, force_zone_number=None):
+        """Convert latitude/longitude to UTM coordinates."""
+        # Convert inputs to numpy arrays
+        latitude = np.atleast_1d(latitude)
+        longitude = np.atleast_1d(longitude)
+
+        if not (-80 <= latitude).all() or not (latitude <= 84).all():
+            raise cls.OutOfRangeError('latitude out of range (must be between 80 deg S and 84 deg N)')
+        if not (-180 <= longitude).all() or not (longitude <= 180).all():
+            raise cls.OutOfRangeError('longitude out of range (must be between 180 deg W and 180 deg E)')
+
+        lat_rad = np.radians(latitude)
+        lat_sin = np.sin(lat_rad)
+        lat_cos = np.cos(lat_rad)
+
+        lat_tan = lat_sin / lat_cos
+        lat_tan2 = lat_tan * lat_tan
+        lat_tan4 = lat_tan2 * lat_tan2
+
+        if force_zone_number is None:
+            zone_number = np.floor((longitude + 180) / 6).astype(int) + 1
+        else:
+            zone_number = force_zone_number
+
+        zone_letter = cls.latitude_to_zone_letter(latitude)
+
+        lon_rad = np.radians(longitude)
+        central_lon = cls.zone_number_to_central_longitude(zone_number)
+        central_lon_rad = np.radians(central_lon)
+
+        n = cls.R / np.sqrt(1 - cls.E * lat_sin**2)
+        c = cls.E_P2 * lat_cos**2
+
+        a = lat_cos * cls.mod_angle(lon_rad - central_lon_rad)
+        a2 = a * a
+        a3 = a2 * a
+        a4 = a3 * a
+        a5 = a4 * a
+        a6 = a5 * a
+
+        m = cls.R * (cls.M1 * lat_rad -
+                cls.M2 * np.sin(2 * lat_rad) +
+                cls.M3 * np.sin(4 * lat_rad) -
+                cls.M4 * np.sin(6 * lat_rad))
+
+        easting = cls.K0 * n * (a +
+                        a3 / 6 * (1 - lat_tan2 + c) +
+                        a5 / 120 * (5 - 18 * lat_tan2 + lat_tan4 + 72 * c - 58 * cls.E_P2)) + 500000
+
+        northing = cls.K0 * (m + n * lat_tan * (a2 / 2 +
+                                        a4 / 24 * (5 - lat_tan2 + 9 * c + 4 * c**2) +
+                                        a6 / 720 * (61 - 58 * lat_tan2 + lat_tan4 + 600 * c - 330 * cls.E_P2)))
+
+        northing = np.where(latitude < 0, northing + 10000000, northing)
+
+        return easting, northing, zone_number, zone_letter
+
+    @classmethod
+    def center_coordinates(cls, x, y, center_lat, center_lon):
+        """
+        Centers a set of x,y coordinates around a given latitude and longitude point.
+        
+        Args:
+            x: List or array of x coordinates
+            y: List or array of y coordinates
+            center_lat: Latitude of the center point
+            center_lon: Longitude of the center point
+        
+        Returns:
+            Tuple of (centered_x, centered_y)
+        """
+        # Convert inputs to numpy arrays
+        x = np.asarray(x)
+        y = np.asarray(y)
+        
+        # Convert center point to UTM
+        center_easting, center_northing, zone_number, zone_letter = cls.from_latlon(center_lat, center_lon)
+        
+        # Center the coordinates by subtracting the center point
+        centered_x = x - center_easting
+        centered_y = y - center_northing
+        
+        return centered_x, centered_y, zone_number, zone_letter
+
+if __name__ == "__main__":
+    lat, lon = [55.69, 55.49], [12.10, 12.20]
+    print("Original WGS 84 coordinates:")
+    print(f"Latitude: {lat}")
+    print(f"Longitude: {lon}")
+    easting, northing, zone_number, zone_letter = UTMConverter.from_latlon(lat, lon)
+    print("\nUTM coordinates:")
+    print(f"Easting: {easting}")
+    print(f"Northing: {northing}")
+    print(f"Zone numbers: {zone_number}")
+    print(f"Zone letters: {zone_letter}")
+    lat_back, lon_back = UTMConverter.to_latlon(easting, northing, zone_number, zone_letter)
+    print("\nConverted back to WGS 84:")
+    print(f"Latitude: {lat_back}")
+    print(f"Longitude: {lon_back}")
+
+
+    x = [0, 100, 200]
+    y = [-100, -200, -450]
+    lat = 55
+    lon = 12
+
+    centered_x, centered_y, zone_number, zone_letter = UTMConverter.center_coordinates(x, y, lat, lon)
+    print("\nUTM coordinates:")
+    print(f"Easting: {centered_x}")
+    print(f"Northing: {centered_y}")
+    print(f"Zone numbers: {zone_number}")
+    print(f"Zone letters: {zone_letter}")
