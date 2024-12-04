@@ -4,7 +4,8 @@ from py_wake.wind_turbines import WindTurbines
 from py_wake import np
 from py_wake.flow_map import FlowMap, HorizontalGrid, FlowBox, Grid
 import xarray as xr
-from py_wake.utils import xarray_utils, weibull  # register ilk function @UnusedImport
+# register ilk function @UnusedImport
+from py_wake.utils import xarray_utils, weibull
 from numpy import newaxis as na
 from numpy import atleast_1d
 from py_wake.utils.model_utils import check_model, fix_shape
@@ -14,6 +15,7 @@ from py_wake.utils.functions import arg2ilk
 from py_wake.utils.gradients import autograd
 from py_wake.noise_models.iso import ISONoiseModel
 from collections.abc import Iterable
+from py_wake.shadow_models.shadow import ShadowModel
 
 
 class WindFarmModel(ABC):
@@ -42,13 +44,15 @@ class WindFarmModel(ABC):
                 if self.turbulenceModel:
                     wt_kwargs['TI_eff'] = TI_eff_ilk
                 elif optional is False:
-                    raise KeyError("Argument, TI_eff, needed to calculate power and ct requires a TurbulenceModel")
+                    raise KeyError(
+                        "Argument, TI_eff, needed to calculate power and ct requires a TurbulenceModel")
             elif name in ['dw_ijlk', 'cw_ijlk', 'hcw_ijlk']:
                 pass
             elif optional:
                 pass
             else:
-                raise KeyError("Argument, %s, required to calculate power and ct not found" % name)
+                raise KeyError(
+                    "Argument, %s, required to calculate power and ct not found" % name)
         for opt, lst in zip([False, True], self.windTurbines.function_inputs):
             for k in lst:
                 add_arg(k, opt)
@@ -62,12 +66,14 @@ class WindFarmModel(ABC):
         self.verbose = verbose
         h, _ = self.windTurbines.get_defaults(len(x), type, h)
         wd, ws = self.site.get_defaults(wd, ws)
-        I, L, K, = len(x), len(np.atleast_1d(wd)), (1, len(np.atleast_1d(ws)))[time is False]
+        I, L, K, = len(x), len(np.atleast_1d(wd)), (1,
+                                                    len(np.atleast_1d(ws)))[time is False]
         if len([k for k in kwargs if 'yaw' in k.lower() and k != 'yaw' and not k.startswith('yawc_')]):
             raise ValueError(
                 'Custom *yaw*-keyword arguments not allowed to avoid confusion with the default "yaw" keyword')
         kwargs.update(dict(x=x, y=y, h=h))
-        kwargs_ilk = {k + '_ilk': arg2ilk(k, v, I, L, K) for k, v in kwargs.items()}
+        kwargs_ilk = {k + '_ilk': arg2ilk(k, v, I, L, K)
+                      for k, v in kwargs.items()}
 
         return self.calc_wt_interaction(h_i=h, type_i=type,
                                         wd=wd, ws=ws, time=time,
@@ -401,11 +407,14 @@ class WindFarmModel(ABC):
                 kwargs.update({n: v for n, v in zip(wrt_arg, args)})
                 return self.aep(**kwargs)
 
-            f = gradient_method(wrap_aep, True, tuple(range(len(wrt_arg))), **gradient_method_kwargs)
+            f = gradient_method(wrap_aep, True, tuple(
+                range(len(wrt_arg))), **gradient_method_kwargs)
             return np.array(f(*[kwargs.pop(n) for n in wrt_arg], **kwargs))
         else:
-            argnum = [['x', 'y', 'h', 'type', 'wd', 'ws'].index(a) for a in atleast_1d(wrt_arg)]
-            f = gradient_method(self.aep, True, argnum, **gradient_method_kwargs)
+            argnum = [['x', 'y', 'h', 'type', 'wd', 'ws'].index(
+                a) for a in atleast_1d(wrt_arg)]
+            f = gradient_method(self.aep, True, argnum,
+                                **gradient_method_kwargs)
             return f
 
     def _aep_gradients_kwargs(self, kwargs):
@@ -425,8 +434,10 @@ class SimulationResult(xr.Dataset):
 
         coords = {k: (dep, v, {'Description': d}) for k, dep, v, d in [
             ('wt', 'wt', np.arange(n_wt), 'Wind turbine number'),
-            ('wd', ('wd', 'time')['time' in lw], lw.wd, 'Ambient reference wind direction [deg]'),
-            ('ws', ('ws', 'time')['time' in lw], lw.ws, 'Ambient reference wind speed [m/s]'),
+            ('wd', ('wd', 'time')['time' in lw], lw.wd,
+             'Ambient reference wind direction [deg]'),
+            ('ws', ('ws', 'time')['time' in lw], lw.ws,
+             'Ambient reference wind speed [m/s]'),
             ('type', 'wt', np.zeros((n_wt,), dtype=int) + type_i, 'Wind turbine type')]}
         if 'time' in lw:
             coords['time'] = ('time', lw.time)
@@ -448,11 +459,14 @@ class SimulationResult(xr.Dataset):
             if k.endswith('_ilk'):
                 v = kwargs[k]
                 if k in {'x_ilk', 'y_ilk'}:
-                    dims = ['wt'] + [d for d, s in zip(ilk_dims[1:], np.shape(v)[1:]) if s > 1]
-                    v = v.squeeze(tuple([i for i, d in enumerate(v.shape[1:], 1) if d == 1]))
+                    dims = ['wt'] + [d for d,
+                                     s in zip(ilk_dims[1:], np.shape(v)[1:]) if s > 1]
+                    v = v.squeeze(
+                        tuple([i for i, d in enumerate(v.shape[1:], 1) if d == 1]))
                 else:
                     dims = [d for d, s in zip(ilk_dims, np.shape(v)) if s != 1]
-                    v = v.squeeze(tuple([i for i, d in enumerate(v.shape) if d == 1]))
+                    v = v.squeeze(
+                        tuple([i for i, d in enumerate(v.shape) if d == 1]))
                 v = np.broadcast_to(v, [len(coords[k][1]) for k in dims])
                 n = k.replace("_ilk", '')
                 data_vars[n] = (dims, v,
@@ -467,7 +481,8 @@ class SimulationResult(xr.Dataset):
             elif n in ['ws_lower', 'ws_upper']:
                 if 'time' not in lw:
                     v = localWind[n]
-                    dims = [n for n, d in zip(('wt', 'wd', 'ws'), v.shape) if d > 1 or d == 0]
+                    dims = [n for n, d in zip(
+                        ('wt', 'wd', 'ws'), v.shape) if d > 1 or d == 0]
                     data_vars[n[:-4]] = (dims, v.squeeze())
             else:
                 data_vars[n] = localWind[n]
@@ -478,9 +493,11 @@ class SimulationResult(xr.Dataset):
 
         # for backward compatibility
         for k in ['WD', 'WS', 'TI', 'P', 'WS_eff', 'TI_eff']:
-            setattr(self.__class__, "%s_ilk" % k, property(lambda self, k=k: self[k].ilk()))
+            setattr(self.__class__, "%s_ilk" %
+                    k, property(lambda self, k=k: self[k].ilk()))
         setattr(self.__class__, "ct_ilk", property(lambda self: self.CT.ilk()))
-        setattr(self.__class__, "power_ilk", property(lambda self: self.Power.ilk()))
+        setattr(self.__class__, "power_ilk", property(
+            lambda self: self.Power.ilk()))
 
     def aep_ilk(self, normalize_probabilities=False, with_wake_loss=True):
         """Anual Energy Production of all turbines (i), wind directions (l) and wind speeds (k) in  in GWh
@@ -524,9 +541,11 @@ class SimulationResult(xr.Dataset):
             assert normalize_probabilities is False, \
                 s + "cannot be combined with normalize_probabilities"
             assert np.all(self.Power.isel(ws=0) == 0) and np.all(self.Power.isel(ws=-1) == 0), \
-                s + "requires first wind speed to have no power (just below cut-in)"
+                s + \
+                "requires first wind speed to have no power (just below cut-in)"
             assert np.all(self.Power.isel(ws=-1) == 0), \
-                s + "requires last wind speed to have no power (just above cut-out)"
+                s + \
+                "requires last wind speed to have no power (just above cut-out)"
             weighted_power = weibull.WeightedPower(
                 self.ws.values,
                 self.Power.ilk(),
@@ -569,7 +588,8 @@ class SimulationResult(xr.Dataset):
             for m in np.unique(m_lst):
                 i = np.where(m_lst == m)[0]
                 if 'TI_eff' in kwargs:
-                    kwargs_ik['TI_eff'] = ((p_wd_ilk * TI_eff_ilk ** m).sum(1)) ** (1 / m)
+                    kwargs_ik['TI_eff'] = (
+                        (p_wd_ilk * TI_eff_ilk ** m).sum(1)) ** (1 / m)
                 loads.extend(wt.loads(ws_ik, run_only=i, **kwargs_ik))
                 i_lst.extend(i)
             loads = [loads[i] for i in np.argsort(i_lst)]  # reorder
@@ -587,7 +607,8 @@ class SimulationResult(xr.Dataset):
                 ds['P'] = self.P
             t_flowcase = ds.P * lifetime_years * 365 * 24 * 3600
             f = ds.DEL.mean()  # factor used to reduce numerical errors in power
-            ds['LDEL'] = ((t_flowcase * (ds.DEL / f)**ds.m).sum('ws') / n_eq_lifetime)**(1 / ds.m) * f
+            ds['LDEL'] = ((t_flowcase * (ds.DEL / f) **
+                          ds.m).sum('ws') / n_eq_lifetime)**(1 / ds.m) * f
             ds.LDEL.attrs['description'] = "Lifetime (%d years) equivalent loads, n_eq_L=%d" % (
                 lifetime_years, n_eq_lifetime)
         elif method == 'OneWT' or method == 'TwoWT':
@@ -635,11 +656,13 @@ class SimulationResult(xr.Dataset):
             if 'time' in self.dims:
                 assert 'duration' in self, "Simulation must contain a dataarray 'duration' with length of time steps in seconds"
                 t_flowcase = self.duration
-                ds['LDEL'] = ((t_flowcase * (ds.DEL / f)**ds.m).sum(('time')) / n_eq_lifetime)**(1 / ds.m) * f
+                ds['LDEL'] = (
+                    (t_flowcase * (ds.DEL / f)**ds.m).sum(('time')) / n_eq_lifetime)**(1 / ds.m) * f
             else:
                 ds['P'] = self.P
                 t_flowcase = ds.P * 3600 * 24 * 365 * lifetime_years
-                ds['LDEL'] = ((t_flowcase * (ds.DEL / f)**ds.m).sum(('wd', 'ws')) / n_eq_lifetime)**(1 / ds.m) * f
+                ds['LDEL'] = (
+                    (t_flowcase * (ds.DEL / f)**ds.m).sum(('wd', 'ws')) / n_eq_lifetime)**(1 / ds.m) * f
             ds.LDEL.attrs['description'] = "Lifetime (%d years) equivalent loads, n_eq_L=%d" % (
                 lifetime_years, n_eq_lifetime)
 
@@ -647,7 +670,8 @@ class SimulationResult(xr.Dataset):
 
     def noise_model(self, noiseModel=ISONoiseModel):
         WS_eff_ilk = self.WS_eff_ilk
-        freqs, sound_power_level = self.windFarmModel.windTurbines.sound_power_level(WS_eff_ilk, **self.wt_kwargs)
+        freqs, sound_power_level = self.windFarmModel.windTurbines.sound_power_level(
+            WS_eff_ilk, **self.wt_kwargs)
         return noiseModel(src_x=self.x.values, src_y=self.y.values, src_h=np.array(self.h.values),
                           freqs=freqs, sound_power_level=sound_power_level,
                           elevation_function=self.windFarmModel.site.elevation)
@@ -666,16 +690,40 @@ class SimulationResult(xr.Dataset):
                                                     spl_jlkf.reshape(X.shape + (spl_jlkf.shape[1:])))},
                           coords={'x': X[0], 'y': Y[:, 0], 'wd': self.wd, 'ws': self.ws, 'freq': nm.freqs})
 
+    def shadow_model(self, src_crs, shadowModel=ShadowModel):
+        return shadowModel(src_x=self.x.values, src_y=self.y.values, src_h=np.array(self.h.values), src_crs=src_crs,
+                           turbine_diameter=self.windFarmModel.windTurbines.diameter(
+                               self.type),
+                           tower_diameter=self.windFarmModel.windTurbines.tower_diameter,
+                           solidityFunction=self.windFarmModel.windTurbines.solidityFunction,
+                           time=self.time.values,
+                           wind_direction=self.wd.values,
+                           elevation_function=self.windFarmModel.site.elevation)
+
+    def shadow_map(self, src_crs, rec_crs, mode, shadowModel=ShadowModel, grid=None):
+        if grid is None:
+            grid = HorizontalGrid(h=0)
+        nm = self.shadow_model(src_crs, shadowModel)
+        X, Y, x_j, y_j, h_j, _ = self._get_grid(grid)
+        rotor_shadow, tower_shadow = nm(x_j, y_j, h_j, rec_crs, mode)
+        return xr.Dataset({'Rotor shadow': (('y', 'x', 'time'),
+                                            rotor_shadow.reshape(X.shape + (rotor_shadow.shape[1:]))),
+                           'Tower shadow': (('y', 'x', 'time'),
+                                            tower_shadow.reshape(X.shape + (rotor_shadow.shape[1:])))},
+                          coords={'x': X[0], 'y': Y[:, 0], 'time': self.time})
+
     def flow_box(self, x, y, h, wd=None, ws=None, time=None):
         X, Y, H = np.meshgrid(x, y, h)
         x_j, y_j, h_j = X.flatten(), Y.flatten(), H.flatten()
 
         if time is not None:
 
-            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(x_j, y_j, h_j, self.sel(time=time))
+            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(
+                x_j, y_j, h_j, self.sel(time=time))
         else:
             wd, ws = self._wd_ws(wd, ws)
-            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(x_j, y_j, h_j, self.sel(wd=wd, ws=ws))
+            lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(
+                x_j, y_j, h_j, self.sel(wd=wd, ws=ws))
 
         return FlowBox(self, X, Y, H, lw_j, WS_eff_jlk, TI_eff_jlk)
 
@@ -690,7 +738,8 @@ class SimulationResult(xr.Dataset):
             grid = grid(x_i=self.x.values, y_i=self.y.values, h_i=h,
                         d_i=self.windFarmModel.windTurbines.diameter(self.type))
         else:
-            raise NotImplementedError('The grid must be instance of Grid or None')
+            raise NotImplementedError(
+                'The grid must be instance of Grid or None')
         return grid + (plane, )
 
     @property
@@ -702,17 +751,21 @@ class SimulationResult(xr.Dataset):
                     if k in self:
                         wt_kwargs[k] = self[k].ilk()
                     elif k in {'dw_ijlk', 'hcw_ijlk', 'cw_ijlk', 'dh_ijlk'}:
-                        z_ilk = self.windFarmModel.site.elevation(self.x.ilk(), self.y.ilk())
-                        self.windFarmModel.site.distance.setup(self.x.ilk(), self.y.ilk(), self.h.ilk(), z_ilk)
+                        z_ilk = self.windFarmModel.site.elevation(
+                            self.x.ilk(), self.y.ilk())
+                        self.windFarmModel.site.distance.setup(
+                            self.x.ilk(), self.y.ilk(), self.h.ilk(), z_ilk)
                         dist = {k: v for k, v in zip(['dw_ijlk', 'hcw_ijlk', 'cw_ijlk'],
                                                      self.windFarmModel.site.distance(WD_ilk=self.WD.ilk(),
                                                                                       wd_l=self.wd.values))}
-                        wt_kwargs.update({k: v for k, v in dist.items() if k in lst})
+                        wt_kwargs.update(
+                            {k: v for k, v in dist.items() if k in lst})
                         if k == 'cw_ijlk':  # pragma: no cover
                             raise NotImplementedError()
                     elif not opt:  # pragma: no cover
                         # should never come here
-                        raise KeyError(f"Argument, {k}, required to calculate power and ct not found")
+                        raise KeyError(
+                            f"Argument, {k}, required to calculate power and ct not found")
         return wt_kwargs
 
     def aep_map(self, grid=None, wd=None, ws=None, type=0, normalize_probabilities=False, n_cpu=1, wd_chunks=None):  # @ReservedAssignment
@@ -729,7 +782,8 @@ class SimulationResult(xr.Dataset):
             if len(wd) >= n_cpu:
                 # chunkification more efficient on wd than j
                 wd_i = np.linspace(0, len(wd), n_cpu + 1).astype(int)
-                args_lst = [[x_j, y_j, h_j, type, sim_res.sel(wd=wd[i0:i1])] for i0, i1 in zip(wd_i[:-1], wd_i[1:])]
+                args_lst = [[x_j, y_j, h_j, type, sim_res.sel(
+                    wd=wd[i0:i1])] for i0, i1 in zip(wd_i[:-1], wd_i[1:])]
                 aep_lst = map(self.windFarmModel._aep_map, args_lst)
                 aep_j = np.sum(aep_lst, 0)
             else:
@@ -741,7 +795,8 @@ class SimulationResult(xr.Dataset):
         else:
             aep_j = self.windFarmModel._aep_map(x_j, y_j, h_j, type, sim_res)
         if normalize_probabilities:
-            lw_j = self.windFarmModel.site.local_wind(x=x_j, y=y_j, h=h_j, wd=wd, ws=ws)
+            lw_j = self.windFarmModel.site.local_wind(
+                x=x_j, y=y_j, h=h_j, wd=wd, ws=ws)
             aep_j /= lw_j.P_ilk.sum((1, 2))
 
         if plane[0] == 'XY':
@@ -787,18 +842,21 @@ class SimulationResult(xr.Dataset):
         for k in self.__slots__:
             setattr(sim_res, k, getattr(self, k))
 
-        lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(x_j, y_j, h_j, sim_res, D_dst=D_dst)
+        lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(
+            x_j, y_j, h_j, sim_res, D_dst=D_dst)
         return FlowMap(sim_res, X, Y, lw_j, WS_eff_jlk, TI_eff_jlk, plane=plane)
 
     def _wd_ws(self, wd, ws):
         if wd is None:
             wd = self.wd
         else:
-            assert np.all(np.isin(wd, self.wd)), "All wd=%s not in simulation result" % wd
+            assert np.all(np.isin(wd, self.wd)
+                          ), "All wd=%s not in simulation result" % wd
         if ws is None:
             ws = self.ws
         else:
-            assert np.all(np.isin(ws, self.ws)), "All ws=%s not in simulation result (ws=%s)" % (ws, self.ws)
+            assert np.all(np.isin(
+                ws, self.ws)), "All ws=%s not in simulation result (ws=%s)" % (ws, self.ws)
         return np.atleast_1d(wd), np.atleast_1d(ws)
 
     def save(self, filename):
@@ -826,7 +884,8 @@ class SimulationResult(xr.Dataset):
         return sim_res
 
     def sel(self, indexers=None, method=None, tolerance=None, drop=False, **indexers_kwargs):
-        res = xr.Dataset.sel(self, indexers=indexers, method=method, tolerance=tolerance, drop=drop, **indexers_kwargs)
+        res = xr.Dataset.sel(self, indexers=indexers, method=method,
+                             tolerance=tolerance, drop=drop, **indexers_kwargs)
         for n in self.__slots__:
             setattr(res, n, getattr(self, n, None))
         return res

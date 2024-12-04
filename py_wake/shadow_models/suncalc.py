@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
-def solar_position_vectorized(
+def solar_position(
     dates: Union[pd.DatetimeIndex, ArrayLike], 
     lat: Union[float, ArrayLike], 
     lng: Union[float, ArrayLike]
@@ -83,8 +83,8 @@ def solar_position_vectorized(
     az = np.arctan2(np.sin(H), np.cos(H) * np.sin(phi) - np.tan(dec) * np.cos(phi)) + np.pi
 
     # Convert azimuth and altitude to 3D vectors
-    x = np.cos(alt) * np.cos(az)
-    y = np.cos(alt) * np.sin(az)
+    x = np.cos(alt) * np.sin(az)
+    y = np.cos(alt) * np.cos(az)
     z = np.sin(alt)
 
     sun_vectors = np.stack((x, y, z), axis=-1)
@@ -98,12 +98,14 @@ if __name__ == "__main__":
 
     longitudes = [12, 12.5]
     latitudes = [55, 55.5]
-    datetime = pd.date_range("2024-01-01 00:00:00", "2025-01-02 00:00:00", freq="H")
+    datetime = pd.date_range("2024-06-01 01:00:00", "2024-06-01 23:00:00", freq="min")
 
-    sun_vectors, celestial_coord = solar_position_vectorized(datetime, latitudes, longitudes)
+    sun_vectors, celestial_coord = solar_position(datetime, latitudes, longitudes)
 
     fig, ax = plt.subplots(1, 3, figsize = (8,4))
-    ax[0].scatter(*celestial_coord[:,0].T, c = datetime)
-    ax[1].scatter(datetime, celestial_coord[:,0, 1])
-    ax[2].scatter(sun_vectors[:,0,0], sun_vectors[:,0,1], c = sun_vectors[:,0,2])
+    # ax[0].scatter(*celestial_coord[:,0].T, c = datetime)
+    ax[0].scatter(datetime, sun_vectors[:,0, 0])
+    ax[1].scatter(datetime, sun_vectors[:,0, 1])
+    ax[2].scatter(datetime, sun_vectors[:,0, 2])
+    # ax[2].scatter(sun_vectors[:,0,0], sun_vectors[:,0,1], c = sun_vectors[:,0,2])
     plt.show()

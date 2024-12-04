@@ -65,19 +65,11 @@ class CoordinateConverter:
         zone : int
             UTM zone number
         """
-        # First convert to WGS84 if not already
-        if self.input_crs != "EPSG:4326":
-            lon, lat = self.to_crs("EPSG:4326")
-        else:
-            lon, lat = self.x, self.y
-            
-        # Calculate UTM zone based on mean longitude
-        zone = int((np.mean(lon) + 180) / 6) + 1
+
+        lon, _ = self.to_crs("EPSG:4326")
+        zone = int((np.mean(lon) + 180) / 6) + 1  # Calculate UTM zone based on mean longitude
+        utm_crs = f"+proj=utm +zone={zone} +ellps=WGS84" # Create UTM CRS string
         
-        # Create UTM CRS string
-        utm_crs = f"+proj=utm +zone={zone} +ellps=WGS84"
-        
-        # Transform to UTM
         easting, northing = self.to_crs(utm_crs)
         return easting, northing, zone
     

@@ -65,16 +65,23 @@ class DTU10MW(WindTurbine):
             diameter=178.3,
             hub_height=119,
             powerCtFunction=PowerCtTabular(u, p * 1000, 'w', ct_curve[:, 1], ws_cutin=4, ws_cutout=25,
-                                           ct_idle=0.059, method=method))
+                                           ct_idle=0.059, method=method),
+            tower_radius = 50)
 
 
 DTU10WM_RWT = DTU10MW
 
 
 def main():
+    import os
+    import sys
+    CUR_DIR = os.path.dirname(os.path.abspath(__file__))
+    PROJ_DIR = os.path.dirname(os.path.dirname(CUR_DIR))
+    sys.path.append(PROJ_DIR)
     wt = DTU10MW()
     print('Diameter', wt.diameter())
     print('Hub height', wt.hub_height())
+    print('Tower radius', wt.tower_radius())
     ws = np.arange(3, 25)
     import matplotlib.pyplot as plt
     plt.plot(ws, wt.power(ws), '.-', label='power [W]')

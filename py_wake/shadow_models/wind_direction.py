@@ -1,160 +1,220 @@
-from typing import Callable, Union
-import pandas as pd
+from typing import Callable, Union, Optional, Tuple
 import numpy as np
-import xarray as xr 
+import pandas as pd
 
 class WindDirection:
     def __init__(self, time_series: pd.Series):
-        """Initialize with a pandas datetime series
+        """Initialize wind direction generator
         
         Args:
             time_series (pd.Series): Datetime series that defines the time points
         """
         self.time_series = time_series
         self.n_points = len(time_series)
-    
-    def uniform_direction(self, direction: np.ndarray) -> np.ndarray:
-        """Generate uniform wind direction vectors
+        
+    @staticmethod
+    def _to_cartesian(angles: np.ndarray) -> np.ndarray:
+        """Convert angles in degrees to cartesian coordinates
         
         Args:
-            direction (np.ndarray): [x, y] wind direction vector
+            angles (np.ndarray): Array of angles in degrees
             
         Returns:
-            np.ndarray: Array of wind vectors for each timestamp
+            np.ndarray: Array of [x, y] coordinates
         """
-        return np.tile(direction, (self.n_points, 1))
-    
-    def random_direction(self) -> np.ndarray:
-        """Generate random wind direction vectors
-        
-        Returns:
-            np.ndarray: Array of random wind vectors for each timestamp
-        """
-        x = np.random.uniform(size=self.n_points)
-        y = np.random.uniform(size=self.n_points)
-        return np.column_stack((x, y, np.zeros(self.n_points)))
-    
-    def worst_case_direction(self, sun_vectors: np.ndarray) -> np.ndarray:
-        """Generate worst case wind directions based on sun vectors
-        
-        Args:
-            sun_vectors (np.ndarray): Array of sun position vectors
-            
-        Returns:
-            np.ndarray: Array of wind vectors aligned with sun positions
-        """
-        if len(sun_vectors) != self.n_points:
-            raise ValueError("Sun vectors length must match time series length")
-        return np.column_stack((sun_vectors[:, 0], sun_vectors[:, 1], 
-                              np.zeros(self.n_points)))
-    
-    def probabilistic_direction(self, dataset: xr.Dataset) -> np.ndarray:
-        """Generate wind directions based on wind direction probability distribution from xarray Dataset
-        
-        Args:
-            dataset (xr.Dataset): Dataset containing wind direction probabilities
-                Must have:
-                - 'P' variable with wind direction probabilities
-                - 'wd' coordinate with wind directions
-                - 'sector_width' attribute
-                
-        Returns:
-            np.ndarray: Array of wind vectors based on probability distribution
-        """
-        # Verify required dataset components
-        required_components = ['P', 'wd']
-        for comp in required_components:
-            if comp not in dataset:
-                raise ValueError(f"Dataset must contain '{comp}'")
-        
-        if 'sector_width' not in dataset.attrs:
-            raise ValueError("Dataset must have 'sector_width' attribute")
-        
-        probabilities = dataset.P.values
-        wind_directions = dataset.wd.values
-        sector_width = float(dataset.attrs['sector_width'])
-        
-        # Normalize probabilities if they don't sum to 1
-        probabilities = probabilities / np.sum(probabilities)
-        
-        # Generate random sectors for each timestamp
-        chosen_sectors = np.random.choice(wind_directions, size=self.n_points, 
-                                        p=probabilities)
-        
-        # Generate random offsets within +/- half sector width
-        random_offsets = np.random.uniform(-sector_width/2, sector_width/2, 
-                                        self.n_points)
-        
-        # Calculate final angles
-        angles = chosen_sectors + random_offsets
-        
-        # Convert to cartesian coordinates
         rad_angles = np.radians(angles)
         x = np.cos(rad_angles)
         y = np.sin(rad_angles)
+        return np.column_stack((x, y))
+    
+    @staticmethod
+    def _to_angle(vectors: np.ndarray) -> np.ndarray:
+        """Convert cartesian coordinates to angles in degrees
         
-        return np.column_stack((x, y, np.zeros(self.n_points)))
+        Args:
+            vectors (np.ndarray): Array of [x, y] coordinates
+            
+        Returns:
+            np.ndarray: Array of angles in degrees (0-360)
+        """
+        return (np.degrees(np.arctan2(vectors[:, 1], vectors[:, 0])) + 360) % 360
+    
+    def uniform_direction(self, angle: float, return_angle: bool = False) -> np.ndarray:
+        """Generate uniform wind direction vectors
+        
+        Args:
+            angle (float): Wind direction angle in degrees
+            return_angle (bool): If True, return angles instead of vectors
+            
+        Returns:
+            np.ndarray: Array of wind vectors or angles
+        """
+        angles = np.full(self.n_points, angle)
+        return angles if return_angle else self._to_cartesian(angles)
+    
+    def random_direction(self, seed: Optional[int] = None, 
+                        return_angle: bool = False) -> np.ndarray:
+        """Generate random wind direction vectors
+        
+        Args:
+            seed (int, optional): Random seed for reproducibility
+            return_angle (bool): If True, return angles instead of vectors
+            
+        Returns:
+            np.ndarray: Array of wind vectors or angles
+        """
+        if seed is not None:
+            np.random.seed(seed)
+        angles = np.random.uniform(0, 360, self.n_points)
+        return angles if return_angle else self._to_cartesian(angles)
+    
+    def worst_case_direction(self, sun_vectors: np.ndarray, 
+                        return_angle: bool = False) -> np.ndarray:
+        """Generate worst case wind directions aligned with sun vectors
+        
+        Creates wind directions that align with sun positions, which typically 
+        represents the worst case for shadow flicker as shadows would be cast 
+        in the same direction as the wind wake.
+        
+        Args:
+            sun_vectors (np.ndarray): Array of sun position vectors [x, y]
+            return_angle (bool): If True, return angles instead of vectors
+                
+        Returns:
+            np.ndarray: Array of wind vectors [x, y] or angles in degrees
+        """
+        if len(sun_vectors) != self.n_points:
+            raise ValueError("Sun vectors length must match time series length")
+            
+        # Extract x-y components and normalize
+        xy_vectors = sun_vectors[:, :2]
+        norms = np.linalg.norm(xy_vectors, axis=1)
+        mask = norms > 0  # Avoid division by zero
+        
+        # Initialize output array
+        normalized = np.zeros_like(xy_vectors)
+        normalized[mask] = xy_vectors[mask] / norms[mask, np.newaxis]
+        
+        if return_angle:
+            return (np.degrees(np.arctan2(normalized[:, 1], 
+                                        normalized[:, 0])) + 360) % 360
+        
+        return normalized
 
     
-    def custom_direction(self, direction_func: Callable) -> np.ndarray:
+    def probabilistic_direction(self, wd: np.ndarray, f: np.ndarray, 
+                              seed: Optional[int] = None,
+                              return_angle: bool = False) -> np.ndarray:
+        """Generate probabilistic wind directions
+        
+        Args:
+            wd (np.ndarray): Array of wind directions in degrees
+            f (np.ndarray): Array of probabilities for each direction
+            seed (int, optional): Random seed for reproducibility
+            return_angle (bool): If True, return angles instead of vectors
+            
+        Returns:
+            np.ndarray: Array of wind vectors or angles
+        """
+        if seed is not None:
+            np.random.seed(seed)
+            
+        # Normalize probabilities
+        f_normalized = f / np.sum(f)
+        
+        # Calculate sector width assuming equal sectors
+        if len(np.atleast_1d(wd)) > 1:
+            sector_widths = np.diff(wd)
+            if not np.allclose(sector_widths, sector_widths[0]):
+                raise ValueError("All sectors must have the same width")
+            sector_width = sector_widths[0]
+        else:
+            sector_width = 360
+        
+        # Generate random directions
+        chosen_sectors = np.random.choice(wd, size=self.n_points, p=f_normalized)
+        random_offsets = np.random.uniform(-sector_width/2, sector_width/2, self.n_points)
+        angles = chosen_sectors + random_offsets
+        
+        return angles if return_angle else self._to_cartesian(angles)
+
+
+    def custom_direction(self, direction_func: Callable[[pd.Series], np.ndarray]) -> np.ndarray:
         """Apply custom wind direction function
         
         Args:
-            direction_func (Callable): Function that generates wind directions
+            direction_func (Callable): Function that takes time series and returns directions
             
         Returns:
-            np.ndarray: Array of wind vectors from custom function
+            np.ndarray: Array of wind vectors
         """
         return direction_func(self.time_series)
-    
 
 if __name__ == "__main__":
-    import numpy as np
-    import xarray as xr
-
-    from py_wake.examples.data.hornsrev1 import V80
-    from py_wake.site import XRSite
-    from py_wake.utils.layouts import rectangle
     import matplotlib.pyplot as plt
-    wt = V80()
-    f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064, 0.086, 0.118, 0.152, 0.147, 0.1, 0.052]
-    A = [9.177, 9.782, 9.532, 9.91, 10.043, 9.594, 9.584, 10.515, 11.399, 11.687, 11.637, 10.088]
-    k = [2.393, 2.447, 2.412, 2.592, 2.756, 2.596, 2.584, 2.549, 2.471, 2.607, 2.627, 2.326]
-    wd = np.linspace(0, 360, len(f), endpoint=False)
-    ti = .1
-
-    uniform_site = XRSite(
-        ds=xr.Dataset(data_vars={'WS': 10, 'P': ('wd', f), 'TI': ti},
-                    coords={'wd': wd}))
-
-    x, y = rectangle(5, 5, 5 * wt.diameter())
+    import numpy as np
+    from matplotlib.dates import DateFormatter
     
-        # Create a sample datetime series
+    # Setup data
+    f = [0, 0.039, 0.052, 0.07, 0, 0, 0, 0.118, 0.152, 0.147, 0.1, 0]
+    wd = np.linspace(0, 360, len(f), endpoint=False)
+
     dates = pd.date_range(start='2024-01-01', end='2024-01-02', freq='min')
     time_series = pd.Series(dates)
-
-    # Initialize WindDirection with time series
     wind_dir = WindDirection(time_series)
 
-    # Example: Uniform direction
-    uniform_vectors = wind_dir.uniform_direction(np.array([1, 0]))  # East wind
-
-    wind_dir = WindDirection(time_series)
-    wind_vectors = wind_dir.probabilistic_direction(uniform_site.ds)
-    fig, ax = plt.subplots()
-    ax.scatter(dates, wind_vectors[:,0])
-    plt.show()
-
-    # Example: Custom direction based on time of day
+    # Set style
+    date_formatter = DateFormatter('%H:%M')
+    
+    fig = plt.figure(figsize=(12, 10))
+    gs = fig.add_gridspec(3, 2, width_ratios=[3, 1])
+    ax1 = fig.add_subplot(gs[0, 0])
+    ax2 = fig.add_subplot(gs[1, 0])
+    ax3 = fig.add_subplot(gs[2, 0])
+    ax_rose = fig.add_subplot(gs[1, 1], projection='polar')
+    
+    # Plot 1: Uniform Direction
+    uniform_angles = wind_dir.uniform_direction(150, return_angle=True)
+    ax1.scatter(dates, uniform_angles,
+               alpha=0.5, s=1, c='navy')
+    ax1.set_ylabel('Wind Direction (degrees)')
+    ax1.set_title('Uniform Wind Direction')
+    ax1.set_ylim(-5, 365)
+    ax1.xaxis.set_major_formatter(date_formatter)
+    
+    # Plot 2: Probabilistic Direction
+    wind_angles = wind_dir.probabilistic_direction(wd, f, return_angle=True)
+    ax2.scatter(dates, wind_angles, alpha=0.5, s=1, c='darkgreen')
+    ax2.set_ylabel('Wind Direction (degrees)')
+    ax2.set_title('Probabilistic Wind Direction')
+    ax2.set_ylim(-5, 365)
+    ax2.xaxis.set_major_formatter(date_formatter)
+    
+    # Wind rose plot
+    wd_rad = np.radians(wd)
+    ax_rose.bar(wd_rad, f, width=np.radians(np.diff(wd)[0]), alpha=0.6, color='darkgreen')
+    ax_rose.set_theta_direction(-1)  # clockwise
+    ax_rose.set_theta_zero_location('N')
+    ax_rose.set_title('Wind Rose')
+    
+    # Plot 3: Time-based Direction
     def time_based_direction(times):
         hours = times.dt.hour
         angles = hours * 15  # 15 degrees per hour
         rad_angles = np.radians(angles)
-        x = np.cos(rad_angles)
-        y = np.sin(rad_angles)
-        return np.column_stack((x, y, np.zeros(len(times))))
+        # return np.column_stack((np.cos(rad_angles), np.sin(rad_angles)))
+        return (np.degrees(rad_angles) + 360) % 360
+    
+    custom_angles = wind_dir.custom_direction(time_based_direction)
+    ax3.scatter(dates, custom_angles,
+               alpha=0.5, s=1, c='darkred')
+    ax3.set_xlabel('Time')
+    ax3.set_ylabel('Wind Direction (degrees)')
+    ax3.set_title('Time-based Wind Direction')
+    ax3.set_ylim(-5, 365)
+    ax3.xaxis.set_major_formatter(date_formatter)
+    
+    # Adjust layout and display
+    plt.tight_layout()
+    plt.show()
 
-    custom_vectors = wind_dir.custom_direction(time_based_direction)
-    print(custom_vectors)
-
-        
