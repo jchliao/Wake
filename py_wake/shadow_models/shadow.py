@@ -42,32 +42,41 @@ class ShadowModel:
         n_times = len(sun_vectors_batch)
         result = np.zeros((n_receivers, n_times), dtype=np.float32)
         
+        # Pre-calculate squared radii once
+        radii_squared = (src_D / 2.0) ** 2
+        
         for i in prange(n_receivers):
             for j in range(n_times):
                 for k in range(n_sources):
-                    if sun_vectors_batch[j,k,-1] <= 0:
+                    if sun_vectors_batch[j,k,2] <= 0: # Early exit for night time
                         break
                     
                     # Calculate denominator
-                    denom = 0.0
-                    for l in range(3):
-                        denom += wind_dir_batch[j,l] * sun_vectors_batch[j,k,l]
-
+                    denom = (wind_dir_batch[j,0] * sun_vectors_batch[j,k,0] + 
+                            wind_dir_batch[j,1] * sun_vectors_batch[j,k,1] + 
+                            wind_dir_batch[j,2] * sun_vectors_batch[j,k,2])
+                    
+                    if abs(denom) < 1e-10:
+                        continue
+                    
                     # Calculate si
-                    si = 0.0
-                    for l in range(3):
-                        si -= lines_3d[k,i,l] * wind_dir_batch[j,l]
-                    si /= denom
+                    si = -(lines_3d[k,i,0] * wind_dir_batch[j,0] + 
+                        lines_3d[k,i,1] * wind_dir_batch[j,1] + 
+                        lines_3d[k,i,2] * wind_dir_batch[j,2]) / denom
                     
-                    dist_squared = 0.0
-                    for l in range(3):
-                        val = lines_3d[k,i,l] + si * sun_vectors_batch[j,k,l]
-                        dist_squared += val * val
+                    if si >= 0:
+                        continue
                     
-                    if dist_squared <= (src_D[k] / 2)**2:
-                        result[i,j] = True # add interpolation here! 
+                    # Calculate distance squared directly
+                    x = lines_3d[k,i,0] + si * sun_vectors_batch[j,k,0]
+                    y = lines_3d[k,i,1] + si * sun_vectors_batch[j,k,1]
+                    z = lines_3d[k,i,2] + si * sun_vectors_batch[j,k,2]
+                    dist_squared = x*x + y*y + z*z
+                    
+                    if dist_squared <= radii_squared[k]:
+                        result[i,j] = 1.0
                         break
-                    
+                        
         return result
 
     @staticmethod
@@ -78,59 +87,73 @@ class ShadowModel:
         n_times = len(sun_vectors_batch)
         result = np.zeros((n_receivers, n_times), dtype=np.bool_)
         
-        # Pre-calculate sun-related values
-        sun_perp = np.zeros((n_times, n_sources, 2))
-        sun_xy_norms = np.zeros((n_times, n_sources))
-        sun_elevations = np.zeros((n_times, n_sources))
+        # Pre-allocate temporary arrays for each thread
+        sun_perp_x = np.zeros(n_sources)
+        sun_perp_y = np.zeros(n_sources)
+        sun_xy_norms = np.zeros(n_sources)
+        sun_elevations = np.zeros(n_sources)
         
-        for t in range(n_times):
-            # Calculate perpendicular vector to sun direction
-            sun_perp[t,:,0] = -sun_vectors_batch[t,:,1]
-            sun_perp[t,:,1] = sun_vectors_batch[t,:,0]
-            
-            # Normalize sun perpendicular vector
-            norm = np.sqrt(sun_perp[t,:,0]**2 + sun_perp[t,:,1]**2)
-            sun_perp[t,:,0] /= norm
-            sun_perp[t,:,1] /= norm
-            
-            # Pre-calculate sun elevation
-            sun_xy_norms[t, :] = np.sqrt(sun_vectors_batch[t,:,0]**2 + sun_vectors_batch[t,:,1]**2)
-            sun_elevations[t, :] = sun_vectors_batch[t,:,2] / sun_xy_norms[t, :]
-
-        # Main calculation loop
         for j in prange(n_receivers):
+            # Local copies for each thread
+            local_sun_perp_x = sun_perp_x.copy()
+            local_sun_perp_y = sun_perp_y.copy()
+            local_sun_xy_norms = sun_xy_norms.copy()
+            local_sun_elevations = sun_elevations.copy()
+            
             for k in range(n_times):
+                # Calculate sun-related values inline for current timestep
                 for i in range(n_sources):
-                    sun_elev = sun_elevations[k,i]
+                    # Perpendicular vector components
+                    local_sun_perp_x[i] = -sun_vectors_batch[k,i,1]
+                    local_sun_perp_y[i] = sun_vectors_batch[k,i,0]
+                    
+                    # Normalize perpendicular vector
+                    norm = np.sqrt(local_sun_perp_x[i]**2 + local_sun_perp_y[i]**2)
+                    if norm > 0:
+                        local_sun_perp_x[i] /= norm
+                        local_sun_perp_y[i] /= norm
+                    
+                    # Calculate sun elevation
+                    local_sun_xy_norms[i] = np.sqrt(
+                        sun_vectors_batch[k,i,0]**2 + 
+                        sun_vectors_batch[k,i,1]**2
+                    )
+                    if local_sun_xy_norms[i] > 0:
+                        local_sun_elevations[i] = sun_vectors_batch[k,i,2] / local_sun_xy_norms[i]
+                    else:
+                        local_sun_elevations[i] = 0.0
+
+                # Shadow calculation loop
+                for i in range(n_sources):
+                    sun_elev = local_sun_elevations[i]
                     if sun_elev <= 0:
                         break
-                    # Calculate perpendicular distance (shadow line)
+                    
+                    # Inline calculations for better performance
                     perp_dist = (sun_vectors_batch[k,i,0] * lines_3d[i,j,0] + 
                             sun_vectors_batch[k,i,1] * lines_3d[i,j,1])
                     
-                    # Only continue if potentially in shadow
-                    if perp_dist > 0:
+                    if perp_dist < 0:
                         continue
                     
-                    # Calculate parallel distance (distance from shadow line)
-                    parallel_dist = np.abs(sun_perp[k,i,0] * lines_3d[i,j,0] + 
-                                    sun_perp[k,i,1] * lines_3d[i,j,1])
+                    parallel_dist = abs(
+                        local_sun_perp_x[i] * lines_3d[i,j,0] + 
+                        local_sun_perp_y[i] * lines_3d[i,j,1]
+                    )
                     
-                    # Check if within tower radius
                     if parallel_dist > tower_radius[i]:
                         continue
                     
-                    # Calculate line elevation
+                    # Inline elevation calculation
                     lines_xy_norm = np.sqrt(lines_3d[i,j,0]**2 + lines_3d[i,j,1]**2)
                     if lines_xy_norm > 0:
                         lines_elev = lines_3d[i,j,2] / lines_xy_norm
-                    else:
-                        lines_elev = np.inf
-                    
-                    # Final shadow check
-                    if sun_elev <= lines_elev:
+                        if sun_elev <= lines_elev:
+                            result[j,k] = True
+                            break
+                    elif lines_3d[i,j,2] > 0:  # Vertical line case
                         result[j,k] = True
-                        break  # Shadow found, no need to check other sources
+                        break
                     
         return result
 
@@ -244,7 +267,7 @@ if __name__ == "__main__":
     n_days=30
     wd, ws, ws_std = [d[k][:6*24*n_days] for k in ['wd', 'ws', 'ws_std']]
     ti = np.minimum(ws_std/ws,.5)
-    time_stamp = pd.date_range("2024-01-01 12:00:00", "2024-01-01 22:00:00", freq="min")
+    time_stamp = pd.date_range("2024-01-01 12:00:00", "2024-02-01 12:00:00", freq="min")
     ws = np.ones(len(time_stamp))*10
     wd = np.random.uniform(0, 360, len(time_stamp))*100
     # wt = V80()
@@ -283,7 +306,7 @@ if __name__ == "__main__":
     
     # rec_crs = f"+proj=utm +zone={33} +ellps=WGS84"
     rec_crs = "EPSG:4326"
-    mode = "tower"
+    mode = "both"
     # xx = np.linspace(-2000, 2000, 10)
     # yy = np.linspace(-2000, 2000, 10)
     xx = np.linspace(11.99, 12.03, 100)
@@ -299,8 +322,16 @@ if __name__ == "__main__":
     # ax.scatter(x, y, color = "k")
     # plt.show()
 
-    fig, ax = plt.subplots()
+    fig, axes = plt.subplots(1,2, figsize = (8,3))
     smap = sim_res_time.shadow_map(src_crs, rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 100), y=np.linspace(54.99, 55.03, 100), h=0))
-    smap['Tower shadow'].isel(time=0).squeeze().plot(ax=ax)
-    ax.scatter(x, y, color = "k")
+    smap['Rotor shadow'].isel(time=0).squeeze().plot(ax=axes[0])
+    smap['Tower shadow'].isel(time=0).squeeze().plot(ax=axes[1])
+    for ax in axes:
+        ax.scatter(x, y, color = "k")
     plt.show()
+    print(smap['Rotor shadow'])
+    
+    sim_res_time.animate_shadow(src_crs, rec_crs, "rotor", 
+                    grid=XYGrid(x=np.linspace(11.99, 12.03, 100), 
+                               y=np.linspace(54.99, 55.03, 100), 
+                               h=0))
