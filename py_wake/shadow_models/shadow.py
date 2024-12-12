@@ -36,126 +36,98 @@ class ShadowModel:
         self.n_src = len(src_x)
     
     @staticmethod
-    @jit(nopython=True, parallel=True)
+    @jit(nopython = True, parallel=True)
     def _calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D):
         n_sources, n_receivers, _ = lines_3d.shape
-        n_times = len(sun_vectors_batch)
+        n_times = sun_vectors_batch.shape[0]
         result = np.zeros((n_receivers, n_times), dtype=np.float32)
-        
-        # Pre-calculate squared radii once
         radii_squared = (src_D / 2.0) ** 2
-        
-        for i in prange(n_receivers):
-            for j in range(n_times):
+
+        for t in prange(n_times):
+            wind_dir = wind_dir_batch[t]
+            for i in range(n_receivers):
                 for k in range(n_sources):
-                    if sun_vectors_batch[j,k,2] <= 0: # Early exit for night time
-                        break
-                    
-                    # Calculate denominator
-                    denom = (wind_dir_batch[j,0] * sun_vectors_batch[j,k,0] + 
-                            wind_dir_batch[j,1] * sun_vectors_batch[j,k,1] + 
-                            wind_dir_batch[j,2] * sun_vectors_batch[j,k,2])
-                    
+                    sun_vector = sun_vectors_batch[t, k]
+                    if sun_vector[2] <= 0:
+                        continue
+
+                    denom = (wind_dir[0] * sun_vector[0] +
+                            wind_dir[1] * sun_vector[1] +
+                            wind_dir[2] * sun_vector[2])
+
                     if abs(denom) < 1e-10:
                         continue
-                    
-                    # Calculate si
-                    si = -(lines_3d[k,i,0] * wind_dir_batch[j,0] + 
-                        lines_3d[k,i,1] * wind_dir_batch[j,1] + 
-                        lines_3d[k,i,2] * wind_dir_batch[j,2]) / denom
-                    
+
+                    line = lines_3d[k, i]
+                    numerator = (line[0] * wind_dir[0] +
+                                line[1] * wind_dir[1] +
+                                line[2] * wind_dir[2])
+                    si = -numerator / denom
+
                     if si >= 0:
                         continue
-                    
-                    # Calculate distance squared directly
-                    x = lines_3d[k,i,0] + si * sun_vectors_batch[j,k,0]
-                    y = lines_3d[k,i,1] + si * sun_vectors_batch[j,k,1]
-                    z = lines_3d[k,i,2] + si * sun_vectors_batch[j,k,2]
-                    dist_squared = x*x + y*y + z*z
-                    
+
+                    x = line[0] + si * sun_vector[0]
+                    y = line[1] + si * sun_vector[1]
+                    z = line[2] + si * sun_vector[2]
+                    dist_squared = x * x + y * y + z * z
+
                     if dist_squared <= radii_squared[k]:
-                        result[i,j] = 1.0
+                        result[i, t] = 1.0
                         break
-                        
+
         return result
 
     @staticmethod
     @jit(nopython=True, parallel=True)
     def _calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
-        tower_radius = tower_diameter/2
+        tower_radius = tower_diameter / 2
         n_sources, n_receivers, _ = lines_3d.shape
-        n_times = len(sun_vectors_batch)
+        n_times = sun_vectors_batch.shape[0]
         result = np.zeros((n_receivers, n_times), dtype=np.bool_)
-        
-        # Pre-allocate temporary arrays for each thread
-        sun_perp_x = np.zeros(n_sources)
-        sun_perp_y = np.zeros(n_sources)
-        sun_xy_norms = np.zeros(n_sources)
-        sun_elevations = np.zeros(n_sources)
-        
-        for j in prange(n_receivers):
-            # Local copies for each thread
-            local_sun_perp_x = sun_perp_x.copy()
-            local_sun_perp_y = sun_perp_y.copy()
-            local_sun_xy_norms = sun_xy_norms.copy()
-            local_sun_elevations = sun_elevations.copy()
-            
-            for k in range(n_times):
-                # Calculate sun-related values inline for current timestep
-                for i in range(n_sources):
-                    # Perpendicular vector components
-                    local_sun_perp_x[i] = -sun_vectors_batch[k,i,1]
-                    local_sun_perp_y[i] = sun_vectors_batch[k,i,0]
-                    
-                    # Normalize perpendicular vector
-                    norm = np.sqrt(local_sun_perp_x[i]**2 + local_sun_perp_y[i]**2)
-                    if norm > 0:
-                        local_sun_perp_x[i] /= norm
-                        local_sun_perp_y[i] /= norm
-                    
-                    # Calculate sun elevation
-                    local_sun_xy_norms[i] = np.sqrt(
-                        sun_vectors_batch[k,i,0]**2 + 
-                        sun_vectors_batch[k,i,1]**2
-                    )
-                    if local_sun_xy_norms[i] > 0:
-                        local_sun_elevations[i] = sun_vectors_batch[k,i,2] / local_sun_xy_norms[i]
-                    else:
-                        local_sun_elevations[i] = 0.0
 
-                # Shadow calculation loop
+        for j in prange(n_receivers):
+            for k in range(n_times):
                 for i in range(n_sources):
-                    sun_elev = local_sun_elevations[i]
+                    sun_vector = sun_vectors_batch[k, i]
+                    sun_x, sun_y, sun_z = sun_vector
+
+                    sun_perp_x = -sun_y
+                    sun_perp_y = sun_x
+                    norm = np.hypot(sun_perp_x, sun_perp_y)
+                    if norm > 0:
+                        sun_perp_x /= norm
+                        sun_perp_y /= norm
+
+                    sun_xy_norm = np.hypot(sun_x, sun_y)
+                    sun_elev = sun_z / sun_xy_norm if sun_xy_norm > 0 else 0.0
+
                     if sun_elev <= 0:
                         break
-                    
-                    # Inline calculations for better performance
-                    perp_dist = (sun_vectors_batch[k,i,0] * lines_3d[i,j,0] + 
-                            sun_vectors_batch[k,i,1] * lines_3d[i,j,1])
-                    
+
+                    line = lines_3d[i, j]
+                    line_x, line_y, line_z = line
+
+                    perp_dist = sun_x * line_x + sun_y * line_y
                     if perp_dist < 0:
                         continue
-                    
-                    parallel_dist = abs(
-                        local_sun_perp_x[i] * lines_3d[i,j,0] + 
-                        local_sun_perp_y[i] * lines_3d[i,j,1]
-                    )
-                    
+
+                    parallel_dist = abs(sun_perp_x * line_x + sun_perp_y * line_y)
                     if parallel_dist > tower_radius[i]:
                         continue
-                    
-                    # Inline elevation calculation
-                    lines_xy_norm = np.sqrt(lines_3d[i,j,0]**2 + lines_3d[i,j,1]**2)
-                    if lines_xy_norm > 0:
-                        lines_elev = lines_3d[i,j,2] / lines_xy_norm
-                        if sun_elev <= lines_elev:
-                            result[j,k] = True
+
+                    line_xy_norm = np.hypot(line_x, line_y)
+                    if line_xy_norm > 0:
+                        line_elev = line_z / line_xy_norm
+                        if sun_elev <= line_elev:
+                            result[j, k] = True
                             break
-                    elif lines_3d[i,j,2] > 0:  # Vertical line case
-                        result[j,k] = True
+                    elif line_z > 0:
+                        result[j, k] = True
                         break
-                    
+
         return result
+    
 
     def shadow_tracing(self, rec_x, rec_y, rec_z, wind_dir, sun_vectors, 
                       mode, batch_size=1000):
@@ -208,15 +180,27 @@ class ShadowModel:
                         sun_vectors[batch_start:batch_end],
                         self.tower_diameter
                     )
+                    
+                elif mode.lower() == "test":
+                    rotor_shadow_batch = self._calculate_rotor_shadow_batch(
+                        lines_3d,
+                        wind_dir[batch_start:batch_end],
+                        sun_vectors[batch_start:batch_end],
+                        self.turbine_diameter
+                        )
+                    
+                    tower_shadow_batch = self._calculate_rotor_shadow_batch2(
+                        lines_3d,
+                        wind_dir[batch_start:batch_end],
+                        sun_vectors[batch_start:batch_end],
+                        self.turbine_diameter
+                        )
 
                 rotor_shadow[:, batch_start:batch_end] = rotor_shadow_batch
                 tower_shadow[:, batch_start:batch_end] = tower_shadow_batch
                 pbar.update(1)
         
         return rotor_shadow.reshape(*original_shape, -1), tower_shadow.reshape(*original_shape, -1)
-    
-
-
     
     def __call__(self, rec_x, rec_y, rec_h, rec_crs, mode : str):
         rec_x = np.atleast_1d(rec_x)
@@ -227,12 +211,6 @@ class ShadowModel:
 
         longitude, latitude = self.src_converter.to_wgs84()
         sun_vectors, celestial_coord = solar_position(self.time, latitude, longitude)
-
-        # sun_filter = sun_vectors[:,:,-1] > 0 # check if z angle is above 0
-        # sun_vectors_masked = sun_vectors[sun_filter, :] # [time, src, 3]
-        # sun_vectors_masked = np.ma.masked_array(sun_vectors, mask=~sun_filter[...,v np.newaxis])
-        # time_masked = self.time[sun_filter]
-        # wind_direction_masked = self.wind_direction[sun_filter]
         
         rec_x, rec_y, zone = rec_converter.to_utm()
         
@@ -267,9 +245,9 @@ if __name__ == "__main__":
     n_days=30
     wd, ws, ws_std = [d[k][:6*24*n_days] for k in ['wd', 'ws', 'ws_std']]
     ti = np.minimum(ws_std/ws,.5)
-    time_stamp = pd.date_range("2024-01-01 12:00:00", "2024-02-01 12:00:00", freq="min")
+    time_stamp = pd.date_range("2024-01-01 12:00:00", "2025-01-01 17:00:00", freq="min")
     ws = np.ones(len(time_stamp))*10
-    wd = np.random.uniform(0, 360, len(time_stamp))*100
+    wd = np.random.uniform(90, 90, len(time_stamp))
     # wt = V80()
     wt = WindTurbine(name="test",
                         diameter=80,
@@ -322,16 +300,20 @@ if __name__ == "__main__":
     # ax.scatter(x, y, color = "k")
     # plt.show()
 
-    fig, axes = plt.subplots(1,2, figsize = (8,3))
-    smap = sim_res_time.shadow_map(src_crs, rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 100), y=np.linspace(54.99, 55.03, 100), h=0))
-    smap['Rotor shadow'].isel(time=0).squeeze().plot(ax=axes[0])
-    smap['Tower shadow'].isel(time=0).squeeze().plot(ax=axes[1])
-    for ax in axes:
-        ax.scatter(x, y, color = "k")
-    plt.show()
-    print(smap['Rotor shadow'])
+    # fig, axes = plt.subplots(1,2, figsize = (8,3))
+    # smap = sim_res_time.shadow_map(src_crs, rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 100), y=np.linspace(54.99, 55.03, 100), h=0))
+    # smap['Rotor shadow'].isel(time=1).squeeze().plot(ax=axes[0])
+    # smap['Tower shadow'].isel(time=1).squeeze().plot(ax=axes[1])
+    # for ax in axes:
+    #     ax.scatter(x, y, color = "k")
+    # plt.show()
+    # print(smap['Rotor shadow'])
     
-    sim_res_time.animate_shadow(src_crs, rec_crs, "rotor", 
-                    grid=XYGrid(x=np.linspace(11.99, 12.03, 100), 
-                               y=np.linspace(54.99, 55.03, 100), 
-                               h=0))
+    # sim_res_time.animate_shadow(src_crs, rec_crs, "both", 
+    #                 grid=XYGrid(x=np.linspace(11.99, 12.03, 1000), 
+    #                            y=np.linspace(54.99, 55.03, 1000), 
+    #                            h=0))
+    
+    rec_x, rec_y = [11.995, 12.025], [55.003, 55.024]
+    mode = "both"
+    sim_res_time.shadow_calendar(rec_x, rec_y, mode="both")

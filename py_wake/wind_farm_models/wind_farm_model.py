@@ -16,6 +16,8 @@ from py_wake.utils.gradients import autograd
 from py_wake.noise_models.iso import ISONoiseModel
 from collections.abc import Iterable
 from py_wake.shadow_models.shadow import ShadowModel
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
 
 
 class WindFarmModel(ABC):
