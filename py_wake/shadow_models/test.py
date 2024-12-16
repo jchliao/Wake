@@ -6,8 +6,7 @@ from numba import jit, prange
 
 def process_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
     denom = np.einsum('kl, ikl -> ik', batch_wind_dir, batch_sun_vectors)
-    epsilon = 1e-8
-    denom = np.where(denom == 0, epsilon, denom)
+    denom = np.where(denom == 0, 1e-8, denom)
     si = -np.einsum('ijl, kl -> ijk', lines_3d, batch_wind_dir) / denom[:, np.newaxis, :]
     Psi_minus_center = lines_3d[:, :, np.newaxis, :] + si[..., np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :]
     squared_distances = np.sum(Psi_minus_center ** 2, axis=-1)
@@ -15,7 +14,7 @@ def process_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
     mask = squared_distances <= radius_squared
     sun_above_horizon = batch_sun_vectors[..., 2] > 0
     mask &= sun_above_horizon[:, np.newaxis, :]
-    return np.any(mask, axis=0)
+    return np.any(mask, axis=0).astype(np.float32)
 
 
 
