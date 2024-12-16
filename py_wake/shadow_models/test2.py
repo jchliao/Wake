@@ -4,14 +4,8 @@ import numpy as np
 from numba import jit, prange
 
 
-from numba import jit, prange
-import numpy as np
-
-from numba import jit, prange
-import numpy as np
-
 @jit(nopython=True, parallel=False)
-def calculate_tower_shadow_batch2(lines_3d, sun_vectors_batch, tower_diameter):
+def calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
     tower_radius = tower_diameter / 2
     n_sources, n_receivers, _ = lines_3d.shape
     n_times = sun_vectors_batch.shape[0]
@@ -60,68 +54,6 @@ def calculate_tower_shadow_batch2(lines_3d, sun_vectors_batch, tower_diameter):
     return result
 
 
-@jit(nopython=True, parallel=False)
-def calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
-    tower_radius = tower_diameter / 2
-    n_sources, n_receivers, _ = lines_3d.shape
-    n_times = sun_vectors_batch.shape[0]
-    result = np.zeros((n_receivers, n_times), dtype=np.bool_)
-
-    for j in prange(n_receivers):
-        sun_perp_x = np.zeros(n_sources)
-        sun_perp_y = np.zeros(n_sources)
-        sun_elevations = np.zeros(n_sources)
-
-        for k in range(n_times):
-            for i in range(n_sources):
-                sun_vector = sun_vectors_batch[k, i]
-                sun_x = sun_vector[0]
-                sun_y = sun_vector[1]
-                sun_z = sun_vector[2]
-
-                sun_perp_x[i] = -sun_y
-                sun_perp_y[i] = sun_x
-                norm = np.sqrt(sun_perp_x[i] ** 2 + sun_perp_y[i] ** 2)
-                if norm > 0:
-                    sun_perp_x[i] /= norm
-                    sun_perp_y[i] /= norm
-
-                sun_xy_norm = np.sqrt(sun_x ** 2 + sun_y ** 2)
-                if sun_xy_norm > 0:
-                    sun_elevations[i] = sun_z / sun_xy_norm
-                else:
-                    sun_elevations[i] = 0.0
-
-            for i in range(n_sources):
-                sun_elev = sun_elevations[i]
-                if sun_elev <= 0:
-                    break
-
-                line = lines_3d[i, j]
-                line_x = line[0]
-                line_y = line[1]
-                line_z = line[2]
-
-                perp_dist = sun_x * line_x + sun_y * line_y
-                if perp_dist < 0:
-                    continue
-
-                parallel_dist = abs(sun_perp_x[i] * line_x + sun_perp_y[i] * line_y)
-                if parallel_dist > tower_radius[i]:
-                    continue
-
-                line_xy_norm = np.sqrt(line_x ** 2 + line_y ** 2)
-                if line_xy_norm > 0:
-                    line_elev = line_z / line_xy_norm
-                    if sun_elev <= line_elev:
-                        result[j, k] = True
-                        break
-                elif line_z > 0:
-                    result[j, k] = True
-                    break
-
-    return result
-
 def calculate_tower_shadow_batch_vectorized(lines_3d, sun_vectors_batch, tower_diameter):     # i:src, j:rec, k:time, l:dim
     sun_perp = np.stack([-sun_vectors_batch[...,1], 
                          sun_vectors_batch[...,0], 
@@ -156,15 +88,12 @@ def run_speed_test():
     n_times = 250
     
     lines_3d = np.random.randn(n_sources, n_receivers, 3).astype(np.float32)
-    wind_dir_batch = np.random.randn(n_times, 3).astype(np.float32)
     sun_vectors_batch = np.random.uniform(-1, 1, [n_sources, n_times, 3]).astype(np.float32)
-    # sun_vectors_batch = np.random.randn(n_sources, n_times, 3).astype(np.float32)
 
     src_D = np.random.rand(n_sources).astype(np.float32)
     
     # Warm up JIT
     _ = calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, src_D)
-    _ = calculate_tower_shadow_batch2(lines_3d, sun_vectors_batch, src_D)
     
     # Test original version
     start_time = time.time()
@@ -175,11 +104,8 @@ def run_speed_test():
 
     start_time = time.time()
     for _ in range(10):
-        result2 = calculate_tower_shadow_batch2(lines_3d, sun_vectors_batch, src_D)
+        result2 = calculate_tower_shadow_batch_vectorized(lines_3d, sun_vectors_batch, src_D)
     vectorized_time = (time.time() - start_time) / 10
-    
-    # Verify results match
-    # np.testing.assert_allclose(result1, result2, rtol=1e-5, atol=1e-5)
     
     print(f"#### Performance Results:")
     print(f"**Original version**: {original_time:.4f} seconds per iteration")

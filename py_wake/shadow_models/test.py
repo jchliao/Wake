@@ -10,7 +10,6 @@ def process_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D): # i:src, 
     squared_distances = np.einsum('ijkl,ijkl->ijk', Psi_minus_center, Psi_minus_center)
     return np.any(squared_distances <= (src_D[:, np.newaxis, np.newaxis] / 2)**2, axis=0)
 
-
 @jit(nopython = True, parallel=False)
 def calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D):
     n_sources, n_receivers, _ = lines_3d.shape
@@ -62,13 +61,11 @@ def run_speed_test():
     lines_3d = np.random.randn(n_sources, n_receivers, 3).astype(np.float32)
     wind_dir_batch = np.random.randn(n_times, 3).astype(np.float32)
     sun_vectors_batch = np.random.uniform(-1, 1, [n_sources, n_times, 3]).astype(np.float32)
-    # sun_vectors_batch = np.random.randn(n_sources, n_times, 3).astype(np.float32)
 
     src_D = np.random.rand(n_sources).astype(np.float32)
     
     # Warm up JIT
     _ = calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D)
-    # _ = calculate_rotor_shadow_batch2(lines_3d, wind_dir_batch, sun_vectors_batch, src_D)
     
     # Test original version
     start_time = time.time()
@@ -76,16 +73,11 @@ def run_speed_test():
         result1 = calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D)
     original_time = (time.time() - start_time) / 10
     
-    # wind_dir_batch = wind_dir_batch[::2] # filter night time (50%)
-    # sun_vectors_batch = sun_vectors_batch[:,::2]
     # Test vectorized version
     start_time = time.time()
     for _ in range(10):
         result2 = process_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D)
     vectorized_time = (time.time() - start_time) / 10
-    
-    # Verify results match
-    # np.testing.assert_allclose(result1, result2, rtol=1e-5, atol=1e-5)
     
     print(f"#### Performance Results:")
     print(f"**Original version**: {original_time:.4f} seconds per iteration")
