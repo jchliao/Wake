@@ -87,8 +87,8 @@ def solar_position(
     y = np.cos(alt) * np.cos(az)
     z = np.sin(alt)
 
-    sun_vectors = np.stack((x, y, z), axis=-1)
-    celestial_coord = np.stack((az, alt), axis=-1)
+    sun_vectors = np.dstack((x.T, y.T, z.T))
+    celestial_coord = np.dstack((az.T, alt.T))
     return sun_vectors, celestial_coord
 
 

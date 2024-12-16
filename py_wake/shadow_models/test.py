@@ -3,17 +3,26 @@ import time
 import numpy as np
 from numba import jit, prange
 
-def process_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D): # i:src, j:rec, k:time, l:dim
-    denom = np.einsum('kl,ikl->ik', batch_wind_dir, batch_sun_vectors)
-    si = -np.einsum('ijl,kl->ijk', lines_3d, batch_wind_dir) / denom[:,np.newaxis,:]
-    Psi_minus_center = lines_3d[:,:,np.newaxis] + si[...,np.newaxis] * batch_sun_vectors[:,np.newaxis] # 
-    squared_distances = np.einsum('ijkl,ijkl->ijk', Psi_minus_center, Psi_minus_center)
-    return np.any(squared_distances <= (src_D[:, np.newaxis, np.newaxis] / 2)**2, axis=0)
+
+def process_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
+    denom = np.einsum('kl, ikl -> ik', batch_wind_dir, batch_sun_vectors)
+    epsilon = 1e-8
+    denom = np.where(denom == 0, epsilon, denom)
+    si = -np.einsum('ijl, kl -> ijk', lines_3d, batch_wind_dir) / denom[:, np.newaxis, :]
+    Psi_minus_center = lines_3d[:, :, np.newaxis, :] + si[..., np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :]
+    squared_distances = np.sum(Psi_minus_center ** 2, axis=-1)
+    radius_squared = (src_D[:, np.newaxis, np.newaxis] / 2) ** 2
+    mask = squared_distances <= radius_squared
+    sun_above_horizon = batch_sun_vectors[..., 2] > 0
+    mask &= sun_above_horizon[:, np.newaxis, :]
+    return np.any(mask, axis=0)
+
+
 
 @jit(nopython = True, parallel=False)
 def calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D):
     n_sources, n_receivers, _ = lines_3d.shape
-    n_times = sun_vectors_batch.shape[0]
+    n_times = sun_vectors_batch.shape[1]
     result = np.zeros((n_receivers, n_times), dtype=np.float32)
     radii_squared = (src_D / 2.0) ** 2
 
@@ -21,7 +30,7 @@ def calculate_rotor_shadow_batch(lines_3d, wind_dir_batch, sun_vectors_batch, sr
         wind_dir = wind_dir_batch[t]
         for i in range(n_receivers):
             for k in range(n_sources):
-                sun_vector = sun_vectors_batch[t, k]
+                sun_vector = sun_vectors_batch[k, t]
                 if sun_vector[2] <= 0:
                     continue
 
@@ -79,6 +88,8 @@ def run_speed_test():
         result2 = process_batch(lines_3d, wind_dir_batch, sun_vectors_batch, src_D)
     vectorized_time = (time.time() - start_time) / 10
     
+    # np.testing.assert_array_equal(result1, result2)
+
     print(f"#### Performance Results:")
     print(f"**Original version**: {original_time:.4f} seconds per iteration")
     print(f"**Vectorized version**: {vectorized_time:.4f} seconds per iteration")

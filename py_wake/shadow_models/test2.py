@@ -8,13 +8,13 @@ from numba import jit, prange
 def calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
     tower_radius = tower_diameter / 2
     n_sources, n_receivers, _ = lines_3d.shape
-    n_times = sun_vectors_batch.shape[0]
+    n_times = sun_vectors_batch.shape[1]
     result = np.zeros((n_receivers, n_times), dtype=np.bool_)
 
     for j in prange(n_receivers):
         for k in range(n_times):
             for i in range(n_sources):
-                sun_vector = sun_vectors_batch[k, i]
+                sun_vector = sun_vectors_batch[i, k]
                 sun_x, sun_y, sun_z = sun_vector
 
                 sun_perp_x = -sun_y
@@ -55,31 +55,47 @@ def calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
 
 
 def calculate_tower_shadow_batch_vectorized(lines_3d, sun_vectors_batch, tower_diameter):     # i:src, j:rec, k:time, l:dim
-    sun_perp = np.stack([-sun_vectors_batch[...,1], 
-                         sun_vectors_batch[...,0], 
-                         np.zeros_like(sun_vectors_batch[...,0])], axis=-1)  
-    sun_perp_norm = np.sqrt(np.sum(sun_perp[...,:2]**2, axis=-1, keepdims=True))
-    sun_perp /= sun_perp_norm
-    sun_xy_norm = np.sqrt(np.sum(sun_vectors_batch[...,:2]**2, axis=-1)) 
-    perp_dist = np.einsum('ikl,ijl->ijk', 
-                         sun_vectors_batch[...,:2], 
-                         lines_3d[...,:2])  
-    parallel_dist = np.abs(np.einsum('ikl,ijl->ij', 
-                                   sun_perp[...,:2], 
-                                   lines_3d[...,:2]))  
-    lines_xy_norm = np.sqrt(np.sum(lines_3d[...,:2]**2, axis=-1))  
-    receiver_elevation = np.where(lines_xy_norm > 0,
-                                lines_3d[...,2] / lines_xy_norm,
-                                np.inf)  
-    perp_mask = perp_dist < 0  
-    parallel_mask = parallel_dist > (tower_diameter/2)[:, np.newaxis] 
-    elevation_mask = (sun_vectors_batch[...,2] / sun_xy_norm)[:,np.newaxis,:] <= receiver_elevation[:,:,np.newaxis]  
-    
-    shadow_mask = (~perp_mask & 
-                  ~parallel_mask[:,:,np.newaxis] & 
-                  elevation_mask)
-    
-    return np.any(shadow_mask, axis=1)
+    sun_perp = np.stack([
+        -sun_vectors_batch[..., 1],
+        sun_vectors_batch[..., 0],
+        np.zeros_like(sun_vectors_batch[..., 0])
+    ], axis=-1)
+    sun_perp_norm = np.linalg.norm(sun_perp[..., :2], axis=-1, keepdims=True)
+    sun_perp = np.divide(
+        sun_perp,
+        sun_perp_norm,
+        out=np.zeros_like(sun_perp),
+        where=sun_perp_norm != 0
+    )
+
+    sun_xy_norm = np.linalg.norm(sun_vectors_batch[..., :2], axis=-1)
+    sun_elevation = np.divide(
+        sun_vectors_batch[..., 2],
+        sun_xy_norm,
+        out=np.zeros_like(sun_vectors_batch[..., 2]),
+        where=sun_xy_norm != 0
+    )
+
+    perp_dist = np.einsum('ikl, ijl -> ijk', sun_vectors_batch[..., :2], lines_3d[..., :2])
+    parallel_dist = np.abs(np.einsum('ikl, ijl -> ijk', sun_perp[..., :2], lines_3d[..., :2]))
+
+    lines_xy_norm = np.linalg.norm(lines_3d[..., :2], axis=-1)
+    receiver_elevation = np.where(
+        lines_xy_norm > 0,
+        lines_3d[..., 2] / lines_xy_norm,
+        np.inf
+    )
+
+    perp_mask = perp_dist < 0
+    parallel_mask = parallel_dist > (tower_diameter / 2)[:, np.newaxis, np.newaxis]
+    elevation_mask = (
+        (sun_elevation[:, np.newaxis, :] > 0) &
+        (sun_elevation[:, np.newaxis, :] <= receiver_elevation[:, :, np.newaxis])
+    )
+
+    shadow_mask = (~perp_mask) & (~parallel_mask) & elevation_mask
+    return np.any(shadow_mask, axis=0)
+
 
 def run_speed_test():
     # Create test data
@@ -106,6 +122,8 @@ def run_speed_test():
     for _ in range(10):
         result2 = calculate_tower_shadow_batch_vectorized(lines_3d, sun_vectors_batch, src_D)
     vectorized_time = (time.time() - start_time) / 10
+    
+    # np.testing.assert_array_equal(result1, result2)
     
     print(f"#### Performance Results:")
     print(f"**Original version**: {original_time:.4f} seconds per iteration")
