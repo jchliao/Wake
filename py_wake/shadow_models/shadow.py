@@ -2,16 +2,20 @@ from datetime import datetime, timezone
 from typing import Callable, Tuple, Union
 
 import matplotlib.dates as mdates
+import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.animation import FuncAnimation
-from matplotlib.colors import LogNorm
+from matplotlib.colors import ListedColormap, LogNorm, to_rgba
 from numba import jit, prange
 from numpy import bool_, float64
 from suncalc import solar_position
 from tqdm import tqdm
 from utm_converter import CoordinateConverter
+
+from py_wake.flow_map import Grid, HorizontalGrid
+import xarray as xr
 
 class ShadowModel:
     def __init__(self, src_x, src_y, src_h, src_crs,
@@ -26,6 +30,12 @@ class ShadowModel:
         self.solidityFunction = solidityFunction
         self.src_h = np.zeros_like(src_x) + src_h
         self.time = time
+        
+        time_diffs = np.diff(time)
+        if not np.all(time_diffs == time_diffs[0]): # All samples are consistent
+            raise ValueError("Inconsistent sampling rate detected in time series")
+        
+        self.freq = 3600/time_diffs[0].astype('timedelta64[s]').astype(float) # sample_per_hour
         self.wind_direction = wind_direction
         self.wind_direction_vector =  np.column_stack((np.cos(np.radians(self.wind_direction)), np.sin(np.radians(self.wind_direction)), np.zeros_like(self.wind_direction)))
         self.src_z = elevation_function(src_x, src_y) + self.src_h
@@ -202,6 +212,195 @@ class ShadowModel:
         
         return rotor_shadow.reshape(*original_shape, -1), tower_shadow.reshape(*original_shape, -1)
     
+    def _get_grid(self, grid):
+        if grid is None:
+            grid = HorizontalGrid()
+        if isinstance(grid, Grid):
+            plane = grid.plane
+            grid = grid(x_i=grid.x, y_i=grid.y, h_i=grid.h)
+        else:
+            raise NotImplementedError('The grid must be instance of Grid or None')
+        return grid + (plane, )
+
+    def shadow_map(self, rec_crs = "EPSG:4326", mode = "both", grid=None):
+        if grid is None:
+            grid = HorizontalGrid(h=0)
+        X, Y, x_j, y_j, h_j, _ = self._get_grid(grid)
+        rotor_shadow, tower_shadow = self.__call__(x_j, y_j, h_j, rec_crs, mode)
+        return xr.Dataset({'Rotor shadow': (('y', 'x', 'time'),
+                                                          rotor_shadow.reshape(X.shape + (rotor_shadow.shape[1:]))),
+                           'Tower shadow': (('y', 'x', 'time'),
+                                                    tower_shadow.reshape(X.shape + (rotor_shadow.shape[1:])))},
+                          coords={'x': X[0], 'y': Y[:, 0], 'time' : self.time})
+        
+    def plot_shadow(self, rec_crs = "EPSG:4326", mode = "both", grid=None, time_range=None, norm = None):
+        smap = self.shadow_map(rec_crs, mode, grid)
+        if time_range is not None:
+            start_time, end_time = time_range
+            smap = smap.sel(time=slice(start_time, end_time))
+        
+        shadow_hours = np.sum(smap["Rotor shadow"] + smap["Tower shadow"], axis=-1) /self.freq
+        
+        fig, ax = plt.subplots(figsize=(10, 8))
+        cf = ax.pcolorfast(smap.x, smap.y, shadow_hours, cmap="jet", norm=norm)
+        plt.colorbar(cf, ax=ax, label="Shadow Hours per Day")
+        ax.set(xlabel="X", 
+            ylabel="Y",
+            title="Shadow Map")
+        ax.scatter(self.src_x, self.src_y, color="k", label="Source")
+        ax.legend()
+        ax.set_aspect('equal')
+        plt.tight_layout()
+        plt.show()
+
+        
+        return fig, ax
+        
+    def animate_shadow(self, rec_crs = "EPSG:4326", mode = "both", grid=None, time_range=None, step=1, interval=100, save_path=None):
+        smap = self.shadow_map(rec_crs, mode, grid)
+
+        fig, ax = plt.subplots(figsize=(12, 8))
+        plt.subplots_adjust(right=0.85)
+
+        if time_range is not None:
+            start_time, end_time = time_range
+            times = smap.time.sel(time=slice(start_time, end_time)).values[::step]
+        else:
+            times = smap.time.values[::step]
+
+        rotor_patch = plt.Rectangle((0, 0), 1, 1, fc='red', alpha=0.7)
+        tower_patch = plt.Rectangle((0, 0), 1, 1, fc='blue', alpha=0.7)
+        overlap_patch = plt.Rectangle((0, 0), 1, 1, fc='darkviolet', alpha=0.7)
+
+        sources = ax.scatter(self.src_x, self.src_y, color="k", label='Sources') # might need to rework
+        timestamp = ax.text(0.02, 0.98, '', transform=ax.transAxes, verticalalignment='top')
+
+        ax.legend(
+            [rotor_patch, tower_patch, overlap_patch, sources],
+            ['Rotor shadow', 'Tower shadow', 'Overlapping shadow', 'Sources'],
+            loc='center left',
+            bbox_to_anchor=(1.02, 0.5)
+        )
+
+        extent = [smap.x.min(), smap.x.max(), smap.y.min(), smap.y.max()]
+
+        template = smap['Rotor shadow'].isel(time=0).squeeze()
+        empty_mask = np.ones_like(template, dtype=bool)
+
+        rotor_shadow = np.ma.masked_array(np.zeros_like(template), mask=empty_mask)
+        tower_shadow = np.ma.masked_array(np.zeros_like(template), mask=empty_mask)
+        overlap_shadow = np.ma.masked_array(np.zeros_like(template), mask=empty_mask)
+
+        im_rotor = ax.imshow(rotor_shadow, extent=extent, origin='lower', alpha=0.7, cmap='Reds_r')
+        im_tower = ax.imshow(tower_shadow, extent=extent, origin='lower', alpha=0.7, cmap='Blues_r')
+        im_overlap = ax.imshow(overlap_shadow, extent=extent, origin='lower', alpha=0.7, cmap='RdPu_r')
+
+        def update(frame):
+            rotor = smap['Rotor shadow'].sel(time=times[frame]).squeeze()
+            tower = smap['Tower shadow'].sel(time=times[frame]).squeeze()
+            overlap = np.logical_and(rotor, tower)
+
+            rotor_masked = np.ma.masked_where(np.logical_or(~rotor, overlap), rotor.astype(float))
+            tower_masked = np.ma.masked_where(np.logical_or(~tower, overlap), tower.astype(float))
+            overlap_masked = np.ma.masked_where(~overlap, overlap.astype(float))
+
+            im_rotor.set_array(rotor_masked)
+            im_tower.set_array(tower_masked)
+            im_overlap.set_array(overlap_masked)
+            timestamp.set_text(str(times[frame]))
+
+            return im_rotor, im_tower, im_overlap, timestamp
+
+        anim = FuncAnimation(
+            fig, update, frames=len(times), interval=interval, blit=False
+        )
+
+        if save_path:
+            anim.save(save_path, writer='pillow')
+            print(f"Animation saved to {save_path}")
+
+        plt.show()
+        return anim
+    
+    def shadow_calendar(self, rec_x, rec_y, rec_h=0, rec_crs="EPSG:4326", mode="both", time_range=None):
+        rotor_shadow, tower_shadow = self.__call__(
+            rec_x=rec_x, rec_y=rec_y, rec_h=rec_h, rec_crs=rec_crs, mode=mode
+        )
+
+        times = (pd.to_datetime(self.time.sel(time=slice(*time_range))) 
+                if time_range else pd.to_datetime(self.time))
+        
+        dates = times.date
+        times_of_day = times.time
+        unique_dates = np.unique(dates)
+        n_series = rotor_shadow.shape[0]
+        
+        fig, ax = plt.subplots(figsize=(12, 8))
+        
+        base_colors = ['red', 'blue', 'green', 'orange', 'purple', 
+                    'brown', 'pink', 'gray', 'olive', 'cyan']
+        legend_patches = []
+        
+        for i in range(n_series):
+            shadow_2d = np.full((1440, len(unique_dates)), np.nan)
+            
+            for idx, (date, time) in enumerate(zip(dates, times_of_day)):
+                x_index = np.where(unique_dates == date)[0][0]
+                y_index = time.hour * 60 + time.minute
+                
+                if rotor_shadow[i, idx] and tower_shadow[i, idx]:
+                    shadow_2d[y_index, x_index] = 3
+                elif rotor_shadow[i, idx]:
+                    shadow_2d[y_index, x_index] = 1
+                elif tower_shadow[i, idx]:
+                    shadow_2d[y_index, x_index] = 2
+
+            base_rgba = to_rgba(base_colors[i % len(base_colors)])
+            cmap = ListedColormap([
+                (0, 0, 0, 0),
+                (*base_rgba[:3], 0.2),
+                (*base_rgba[:3], 0.55),
+                (*base_rgba[:3], 1.0)
+            ])
+
+            x = mdates.date2num(pd.to_datetime(unique_dates))
+            y = np.arange(1440)
+            X, Y = np.meshgrid(x, y)
+            ax.pcolormesh(X, Y, shadow_2d, cmap=cmap, shading='auto', vmin=0, vmax=3)
+
+            legend_patches.extend([
+                mpatches.Patch(color=(*base_rgba[:3], 1.0), label=f'Point {i+1} Both'),
+                mpatches.Patch(color=(*base_rgba[:3], 0.55), label=f'Point {i+1} Tower'),
+                mpatches.Patch(color=(*base_rgba[:3], 0.2), label=f'Point {i+1} Rotor')
+            ])
+
+        ax.legend(handles=legend_patches, 
+                loc='lower center', 
+                bbox_to_anchor=(0.5, -0.3), 
+                ncol=len(legend_patches)//3)
+
+        ax.xaxis_date()
+        ax.xaxis.set_major_locator(mdates.MonthLocator())
+        ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m'))
+        ax.xaxis.set_minor_locator(mdates.DayLocator(interval=7))
+        plt.setp(ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
+
+        ax.set_ylim(0, 1440)
+        ax.set_yticks(np.arange(0, 1440, 120))
+        ax.set_yticklabels([f'{h:02d}:00' for h in range(0, 24, 2)])
+
+        ax.set_xlabel('Date')
+        ax.set_ylabel('Time of Day')
+        ax.set_title('Shadow Map Visualization')
+        plt.tight_layout()
+        plt.grid(True, linestyle=':', alpha=0.7)
+
+        fig.patch.set_alpha(0)
+        ax.patch.set_alpha(0)
+        plt.show()
+        
+        return fig, ax
+
     def __call__(self, rec_x, rec_y, rec_h, rec_crs, mode : str):
         rec_x = np.atleast_1d(rec_x)
         rec_y = np.atleast_1d(rec_y)
@@ -227,28 +426,22 @@ if __name__ == "__main__":
     
     import numpy as np
     import xarray as xr
-    from numpy import newaxis as na
+    from scipy.interpolate import interp1d
 
-    from py_wake.deficit_models.gaussian import BastankhahGaussian
-    from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
     from py_wake.examples.data import example_data_path
+    from py_wake.flow_map import XYGrid
+    from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
     from py_wake.site import XRSite
     from py_wake.wind_turbines import WindTurbine
-    from py_wake.site.shear import PowerShear
-    from py_wake.utils.layouts import rectangle
     from py_wake.wind_turbines.power_ct_functions import CubePowerSimpleCt
-    from py_wake.examples.data.hornsrev1 import V80
-    from scipy.interpolate import interp1d
-    from py_wake.flow_map import XYGrid
 
     d = np.load(example_data_path + "/time_series.npz")
     n_days=30
     wd, ws, ws_std = [d[k][:6*24*n_days] for k in ['wd', 'ws', 'ws_std']]
     ti = np.minimum(ws_std/ws,.5)
-    time_stamp = pd.date_range("2024-01-01 12:00:00", "2025-01-01 17:00:00", freq="min")
+    time_stamp = pd.date_range("2024-01-01 00:00:00", "2024-12-31 23:59:59", freq="min")
     ws = np.ones(len(time_stamp))*10
     wd = np.random.uniform(90, 90, len(time_stamp))
-    # wt = V80()
     wt = WindTurbine(name="test",
                         diameter=80,
                         hub_height=70,
@@ -258,7 +451,7 @@ if __name__ == "__main__":
                         tower_diameter=np.array([50]),
                         solidityFunction=interp1d([0, 40], [1, 1], kind = 'linear')
                         )
-    # x, y = [0, 100], [0, -100]
+
     x, y = [12, 12.02], [55, 55.02]
     
     f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064, 0.086, 0.118, 0.152, 0.147, 0.1, 0.052]
@@ -278,42 +471,26 @@ if __name__ == "__main__":
                             time=time_stamp, # time stamps
                             TI=ti, # turbulence intensity time series
                     )
-    # src_crs = f"+proj=utm +zone={33} +ellps=WGS84"
+    
     src_crs = "EPSG:4326"
     sm = sim_res_time.shadow_model(src_crs)
     
-    # rec_crs = f"+proj=utm +zone={33} +ellps=WGS84"
     rec_crs = "EPSG:4326"
     mode = "both"
-    # xx = np.linspace(-2000, 2000, 10)
-    # yy = np.linspace(-2000, 2000, 10)
-    xx = np.linspace(11.99, 12.03, 100)
-    yy = np.linspace(54.99, 55.03, 100)
-    
+
+    xx = np.linspace(11.99, 12.03, 50)
+    yy = np.linspace(54.99, 55.03, 50)
     rec_x, rec_y = np.meshgrid(xx, yy)
     
-    # rotor_shadow, tower_shadow = sm(rec_x=rec_x, rec_y=rec_y, rec_h=0, rec_crs=rec_crs, mode=mode)
-
-    # fig, ax = plt.subplots()
-    # cf = ax.contourf(xx, yy, np.sum(rotor_shadow,axis=-1), cmap = "jet", norm = LogNorm())
-    # plt.colorbar(cf, ax = ax)
-    # ax.scatter(x, y, color = "k")
-    # plt.show()
-
-    # fig, axes = plt.subplots(1,2, figsize = (8,3))
-    # smap = sim_res_time.shadow_map(src_crs, rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 100), y=np.linspace(54.99, 55.03, 100), h=0))
-    # smap['Rotor shadow'].isel(time=1).squeeze().plot(ax=axes[0])
-    # smap['Tower shadow'].isel(time=1).squeeze().plot(ax=axes[1])
-    # for ax in axes:
-    #     ax.scatter(x, y, color = "k")
-    # plt.show()
-    # print(smap['Rotor shadow'])
+    shadow_map = sm.shadow_map(rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 50), y=np.linspace(54.99, 55.03, 50), h=0))
+    print(shadow_map)
     
-    # sim_res_time.animate_shadow(src_crs, rec_crs, "both", 
-    #                 grid=XYGrid(x=np.linspace(11.99, 12.03, 1000), 
-    #                            y=np.linspace(54.99, 55.03, 1000), 
-    #                            h=0))
+    sm.plot_shadow(rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 50), y=np.linspace(54.99, 55.03, 50), h=0), norm = LogNorm())
     
-    rec_x, rec_y = [11.995, 12.025], [55.003, 55.024]
-    mode = "both"
-    sim_res_time.shadow_calendar(rec_x, rec_y, mode="both")
+    sm.animate_shadow(rec_crs, "both", 
+                    grid=XYGrid(x=np.linspace(11.99, 12.03, 50), 
+                               y=np.linspace(54.99, 55.03, 50), 
+                               h=0))
+    
+    rec_x, rec_y = [12.0255, 12.025, 12.015], [55.023, 55.024, 55.005]
+    sm.shadow_calendar(rec_x, rec_y, mode=mode)

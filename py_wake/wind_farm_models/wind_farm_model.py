@@ -702,18 +702,6 @@ class SimulationResult(xr.Dataset):
                            wind_direction=self.wd.values,
                            elevation_function=self.windFarmModel.site.elevation)
 
-    def shadow_map(self, src_crs, rec_crs, mode, shadowModel=ShadowModel, grid=None):
-        if grid is None:
-            grid = HorizontalGrid(h=0)
-        nm = self.shadow_model(src_crs, shadowModel)
-        X, Y, x_j, y_j, h_j, _ = self._get_grid(grid)
-        rotor_shadow, tower_shadow = nm(x_j, y_j, h_j, rec_crs, mode)
-        return xr.Dataset({'Rotor shadow': (('y', 'x', 'time'),
-                                            rotor_shadow.reshape(X.shape + (rotor_shadow.shape[1:]))),
-                           'Tower shadow': (('y', 'x', 'time'),
-                                            tower_shadow.reshape(X.shape + (rotor_shadow.shape[1:])))},
-                          coords={'x': X[0], 'y': Y[:, 0], 'time': self.time})
-
     def flow_box(self, x, y, h, wd=None, ws=None, time=None):
         X, Y, H = np.meshgrid(x, y, h)
         x_j, y_j, h_j = X.flatten(), Y.flatten(), H.flatten()
