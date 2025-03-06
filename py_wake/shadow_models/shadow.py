@@ -1,21 +1,24 @@
-from datetime import datetime, timezone
-from typing import Callable, Tuple, Union
-
 import matplotlib.dates as mdates
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import xarray as xr
 from matplotlib.animation import FuncAnimation
-from matplotlib.colors import ListedColormap, LogNorm, to_rgba
-from numba import jit, prange
-from numpy import bool_, float64
+from matplotlib.colors import ListedColormap, to_rgba
 from suncalc import solar_position
 from tqdm import tqdm
 from utm_converter import CoordinateConverter
-import time
+
 from py_wake.flow_map import Grid, HorizontalGrid
-import xarray as xr
+
+try:
+    from numba import jit, prange
+    is_numba_available = True
+except ImportError:
+    import warnings
+    warnings.warn("Numba not available. Using slower NumPy implementations.", RuntimeWarning)
+    is_numba_available = False
 
 class ShadowModel:
     def __init__(self, src_x, src_y, src_h, src_crs,
@@ -44,9 +47,10 @@ class ShadowModel:
             raise ValueError("Rotor hub height cannot be less than half the rotor diameter!")
         
         self.n_src = len(src_x)
+        self.use_numba = is_numba_available
     
     @staticmethod
-    def _calculate_rotor_shadow_batch(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
+    def _calculate_rotor_shadow_batch_numpy(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
         denom = np.einsum('kl, ikl -> ik', batch_wind_dir, batch_sun_vectors)
         epsilon = 1e-8
         denom = np.where(denom == 0, epsilon, denom)
@@ -60,8 +64,8 @@ class ShadowModel:
         return np.any(mask, axis=0)
     
     @staticmethod
-    @jit(nopython = True, parallel=False)
-    def _calculate_rotor_shadow_batch3(lines_3d, wind_dir_batch, sun_vectors_batch, src_D):
+    @jit(nopython = True, parallel=True)
+    def _calculate_rotor_shadow_batch_numba(lines_3d, wind_dir_batch, sun_vectors_batch, src_D):
         n_sources, n_receivers, _ = lines_3d.shape
         n_times = sun_vectors_batch.shape[1]
         result = np.zeros((n_receivers, n_times), dtype=np.float32)
@@ -103,7 +107,7 @@ class ShadowModel:
         return result
 
     @staticmethod
-    def _calculate_tower_shadow_batch(lines_3d, sun_vectors_batch, tower_diameter):
+    def _calculate_tower_shadow_batch_numpy(lines_3d, sun_vectors_batch, tower_diameter):
         sun_perp = np.stack([
             -sun_vectors_batch[..., 1],
             sun_vectors_batch[..., 0],
@@ -147,8 +151,8 @@ class ShadowModel:
 
     
     @staticmethod
-    @jit(nopython=True, parallel=False)
-    def _calculate_tower_shadow_batch3(lines_3d, sun_vectors_batch, tower_diameter):
+    @jit(nopython=True, parallel=True)
+    def _calculate_tower_shadow_batch_numba(lines_3d, sun_vectors_batch, tower_diameter):
         tower_radius = tower_diameter / 2
         n_sources, n_receivers, _ = lines_3d.shape
         n_times = sun_vectors_batch.shape[1]
@@ -218,7 +222,10 @@ class ShadowModel:
                 batch_end = min(batch_start + batch_size, n_times)
                 
                 if mode.lower() == "rotor":
-                    rotor_shadow_batch = self._calculate_rotor_shadow_batch(
+                    rotor_shadow_batch = (
+                        self._calculate_rotor_shadow_batch_numba if self.use_numba 
+                        else self._calculate_rotor_shadow_batch_numpy
+                    )(
                         lines_3d,
                         wind_dir[batch_start:batch_end],
                         sun_vectors[:, batch_start:batch_end],
@@ -227,68 +234,37 @@ class ShadowModel:
                     tower_shadow_batch = 0
                 
                 elif mode.lower() == "tower":
-                    tower_shadow_batch = self._calculate_tower_shadow_batch(
+                    tower_shadow_batch = (
+                        self._calculate_tower_shadow_batch_numba if self.use_numba 
+                        else self._calculate_tower_shadow_batch_numpy
+                    )(
                         lines_3d,
                         sun_vectors[:, batch_start:batch_end],
                         self.tower_diameter
                     )
                     rotor_shadow_batch = 0
                     
-                    
                 elif mode.lower() == "both":
-                    rotor_shadow_batch = self._calculate_rotor_shadow_batch(
+                    rotor_shadow_batch = (
+                        self._calculate_rotor_shadow_batch_numba if self.use_numba 
+                        else self._calculate_rotor_shadow_batch_numpy
+                    )(
                         lines_3d,
                         wind_dir[batch_start:batch_end],
                         sun_vectors[:, batch_start:batch_end],
                         self.turbine_diameter
                         )
                     
-                    tower_shadow_batch = self._calculate_tower_shadow_batch(
+                    tower_shadow_batch = (
+                        self._calculate_tower_shadow_batch_numba if self.use_numba 
+                        else self._calculate_tower_shadow_batch_numpy
+                    )(
                         lines_3d,
                         sun_vectors[:, batch_start:batch_end],
                         self.tower_diameter
                     )
-                    
-                elif mode.lower() == "test":
-                    start_time = time.time()
-                    rotor_shadow_batch = self._calculate_rotor_shadow_batch(
-                        lines_3d,
-                        wind_dir[batch_start:batch_end],
-                        sun_vectors[:, batch_start:batch_end],
-                        self.turbine_diameter
-                        )
-                    time1 = (time.time() - start_time)
-                    
-                    start_time = time.time()
-                    tower_shadow_batch = self._calculate_rotor_shadow_batch2(
-                        lines_3d,
-                        wind_dir[batch_start:batch_end],
-                        sun_vectors[:, batch_start:batch_end],
-                        self.turbine_diameter
-                        )
-                    time2 = (time.time() - start_time)
-                    np.testing.assert_array_equal(rotor_shadow_batch, tower_shadow_batch)
-                    print(time1, time2)
-
-                
-                elif mode.lower() == "test2":
-                    start_time = time.time()
-                    rotor_shadow_batch = self._calculate_tower_shadow_batch(
-                        lines_3d,
-                        sun_vectors[:, batch_start:batch_end],
-                        self.tower_diameter
-                    )
-                    time1 = (time.time() - start_time)
-                    
-                    start_time = time.time()
-                    tower_shadow_batch = self._calculate_tower_shadow_batch2(
-                        lines_3d,
-                        sun_vectors[:, batch_start:batch_end],
-                        self.tower_diameter
-                    )
-                    time2 = (time.time() - start_time)
-                    np.testing.assert_array_equal(rotor_shadow_batch, tower_shadow_batch)
-                    print(time1, time2)
+                else:
+                    raise ValueError("Invalid mode. Choose from 'rotor', 'tower', 'both'")
                 rotor_shadow[:, batch_start:batch_end] = rotor_shadow_batch
                 tower_shadow[:, batch_start:batch_end] = tower_shadow_batch
                 pbar.update(1)
@@ -567,8 +543,8 @@ if __name__ == "__main__":
     
     # shadow_map = sm.shadow_map(rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 50), y=np.linspace(54.99, 55.03, 50), h=0))
     # print(shadow_map)
-    
-    sm.plot_shadow(rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 60), y=np.linspace(54.99, 55.03, 60), h=0))
+    from matplotlib.colors import LogNorm
+    sm.plot_shadow(rec_crs, mode, grid=XYGrid(x=np.linspace(11.99, 12.03, 60), y=np.linspace(54.99, 55.03, 60), h=0), norm=LogNorm())
     
     # sm.animate_shadow(rec_crs, mode, 
     #                 grid=XYGrid(x=np.linspace(11.99, 12.03, 50), 
