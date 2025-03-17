@@ -1,4 +1,4 @@
-from typing import Callable, Union, Optional, Tuple
+from typing import Callable, Optional
 import numpy as np
 import pandas as pd
 
@@ -166,11 +166,13 @@ if __name__ == "__main__":
     # Set style
     date_formatter = DateFormatter('%H:%M')
     
-    fig = plt.figure(figsize=(12, 10))
-    gs = fig.add_gridspec(3, 2, width_ratios=[3, 1])
+    fig = plt.figure(figsize=(12, 15))
+    gs = fig.add_gridspec(5, 2, width_ratios=[3, 1])  # Increased rows to 5
     ax1 = fig.add_subplot(gs[0, 0])
     ax2 = fig.add_subplot(gs[1, 0])
     ax3 = fig.add_subplot(gs[2, 0])
+    ax4 = fig.add_subplot(gs[3, 0])  # Random direction
+    ax5 = fig.add_subplot(gs[4, 0])  # Worst case direction
     ax_rose = fig.add_subplot(gs[1, 1], projection='polar')
     
     # Plot 1: Uniform Direction
@@ -213,8 +215,32 @@ if __name__ == "__main__":
     ax3.set_title('Time-based Wind Direction')
     ax3.set_ylim(-5, 365)
     ax3.xaxis.set_major_formatter(date_formatter)
+
+    # Plot 4: Random Direction
+    random_angles = wind_dir.random_direction(seed=42, return_angle=True)
+    ax4.scatter(dates, random_angles,
+               alpha=0.5, s=1, c='purple')
+    ax4.set_ylabel('Wind Direction (degrees)')
+    ax4.set_title('Random Wind Direction')
+    ax4.set_ylim(-5, 365)
+    ax4.xaxis.set_major_formatter(date_formatter)
+
+    # Plot 5: Worst Case Direction
+    # Create example sun vectors (simplified for demonstration)
+    time_angles = np.linspace(0, 360, len(dates))
+    from py_wake.shadow_models.suncalc import solar_position
+    
+    sun_vectors, celestial_coord = solar_position(dates, [55], [12])
+
+    worst_case_angles = wind_dir.worst_case_direction(sun_vectors.squeeze(), return_angle=True)
+    ax5.scatter(dates, worst_case_angles,
+               alpha=0.5, s=1, c='orange')
+    ax5.set_xlabel('Time')
+    ax5.set_ylabel('Wind Direction (degrees)')
+    ax5.set_title('Worst Case Wind Direction')
+    ax5.set_ylim(-5, 365)
+    ax5.xaxis.set_major_formatter(date_formatter)
     
     # Adjust layout and display
     plt.tight_layout()
     plt.show()
-

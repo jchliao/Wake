@@ -697,7 +697,6 @@ class SimulationResult(xr.Dataset):
                            turbine_diameter=self.windFarmModel.windTurbines.diameter(
                                self.type),
                            tower_diameter=self.windFarmModel.windTurbines.tower_diameter,
-                           solidityFunction=self.windFarmModel.windTurbines.solidityFunction,
                            time=self.time.values,
                            wind_direction=self.wd.values,
                            elevation_function=self.windFarmModel.site.elevation)
