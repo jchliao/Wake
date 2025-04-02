@@ -1,11 +1,10 @@
 import numpy as np
 import pandas as pd
-import pytest
 from py_wake.shadow_models.shadow import ShadowModel
 from py_wake.flow_map import Points, XYGrid
 import xarray as xr
+
 def test_shadow_model_init():
-    # Test basic initialization
     time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
     sm = ShadowModel(
         src_x=[12.0], 
