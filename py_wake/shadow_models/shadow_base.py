@@ -16,25 +16,9 @@ class ShadowBase:
     """Base class for shadow calculation results"""
     def __init__(self, dataset):
         self.dataset = dataset
-        
-        # Calculate frequency from time data if not provided
-        if 'freq' in dataset.attrs:
-            self.freq = dataset.attrs['freq']
-        else:
-            times = pd.to_datetime(self.dataset.time.values)
-            if len(times) > 1:
-                time_diffs = np.diff(times)
-                if np.all(time_diffs == time_diffs[0]):
-                    try:
-                        seconds = time_diffs[0].total_seconds()
-                    except AttributeError:
-                        seconds = time_diffs[0].astype('timedelta64[s]').astype(float)
-                    self.freq = 3600 / seconds
-                else:
-                    self.freq = 1.0
-                    print("Warning: Inconsistent sampling rate detected, using freq=1.0")
-            else:
-                self.freq = 1.0
+        self.mode = dataset.attrs['mode']
+        self.freq = dataset.attrs['freq']
+
     def sel(self, **kwargs):
         """
         Select a subset of the data using coordinate indexing.
@@ -46,11 +30,11 @@ class ShadowBase:
             
         Returns
         -------
-        Same type as calling class with selected data
+        ShadowBase
+            New instance with selected data
         """
         dataset = self.dataset.sel(**kwargs)
         dataset = dataset.expand_dims([dim for dim in self.dataset.dims if dim not in dataset.dims])
-
         return self.__class__(dataset)
     
     def isel(self, **kwargs):
@@ -64,22 +48,49 @@ class ShadowBase:
             
         Returns
         -------
-        Same type as calling class with selected data
+        ShadowBase
+            New instance with selected data
         """
         dataset = self.dataset.isel(**kwargs)
         dataset = dataset.expand_dims([dim for dim in self.dataset.dims if dim not in dataset.dims])
         return self.__class__(dataset)
     
     def get_rotor_shadow(self):
-        """Return rotor shadow data"""
+        """
+        Return rotor shadow data.
+        
+        Returns
+        -------
+        xarray.DataArray
+            Rotor shadow data
+        """
         return self.dataset['Rotor shadow']
     
     def get_tower_shadow(self):
-        """Return tower shadow data"""
+        """
+        Return tower shadow data.
+        
+        Returns
+        -------
+        xarray.DataArray
+            Tower shadow data
+        """
         return self.dataset['Tower shadow']
     
     def get_combined_shadow(self):
-        """Return combined shadow data"""
+        """
+        Return combined shadow data based on the current mode.
+        
+        Returns
+        -------
+        xarray.DataArray
+            Combined shadow data
+        
+        Raises
+        ------
+        ValueError
+            If the shadow mode is invalid or unable to determine appropriate shadow data
+        """
         if self.mode == "combined":
             return self.dataset["Combined shadow"]
         elif self.mode == "both":
@@ -89,33 +100,102 @@ class ShadowBase:
         elif self.mode == "tower":
             return self.get_tower_shadow()
         else:
-            raise ValueError("Invalid shadow mode")
+            raise ValueError("Invalid shadow mode or missing shadow data")
     
-    def collaps_time(self):
-        """Collapse time dimension to a single time step"""
+    def collapse_time(self):
+        """
+        Collapse time dimension to a single time step.
+        
+        Returns
+        -------
+        ShadowBase
+            Self with collapsed time dimension
+        """
         self.dataset = self.dataset.sum('time', keep_attrs=True, keepdims=True)
         return self
-    
-    def collaps_turbine(self):
-        """Collapse turbine dimension to a single turbine"""
-        self.dataset = self.dataset.sum('wt', keep_attrs=True, keepdims=True)
+
+    def collapse_turbine(self):
+        """
+        Collapse turbine dimension to a single turbine.
+        For shadow-related variables, applies logical_or to maintain boolean format.
+        Other variables are set to NaN while maintaining dimensions.
+        
+        Returns
+        -------
+        ShadowBase
+            Self with collapsed turbine dimension
+        """
+
+        
+        coords = {}
+        for name, coord in self.dataset.coords.items():
+            if name == 'wt':
+                coords[name] = coord.isel(wt=slice(0, 1))
+            else:
+                coords[name] = coord
+        
+        new_ds = xr.Dataset(coords=coords)
+        
+        shadow_vars = ['Rotor shadow', 'Tower shadow', 'Combined shadow']
+        
+        for var_name, var in self.dataset.data_vars.items():
+            if var_name in shadow_vars and 'wt' in var.dims:
+                combined_var = var.max('wt', keepdims=True)
+                new_ds[var_name] = combined_var
+                    
+            elif 'wt' in var.dims:
+                if np.issubdtype(var.dtype, np.integer):
+                    first_var = var.isel(wt=slice(0, 1)).astype(float)
+                else:
+                    first_var = var.isel(wt=slice(0, 1))
+                    
+                new_ds[var_name] = first_var * np.nan
+            else:
+                new_ds[var_name] = var
+        
+        new_ds.attrs.update(self.dataset.attrs)
+        
+        self.dataset = new_ds
         return self
-    
-    def collaps_shadow_type(self):
-        """Collapse shadow type dimension to a single shadow type"""
+
+    def collapse_shadow_type(self):
+        """
+        Collapse shadow type dimension to a single combined shadow type.
+        
+        Returns
+        -------
+        ShadowBase
+            Self with collapsed shadow types
+            
+        Raises
+        ------
+        ValueError
+            If not in "both" mode where both rotor and tower shadows exist
+        """
         if self.mode == "both":
-            self.dataset["Combined shadow"] = np.maximum(self.get_rotor_shadow(), self.get_tower_shadow())
+            self.dataset["Combined shadow"] = np.maximum(
+                self.get_rotor_shadow(), self.get_tower_shadow()
+            )
             self.dataset = self.dataset.drop_vars(["Rotor shadow", "Tower shadow"])
             self.dataset.attrs["mode"] = "combined"
+            self.mode = "combined"
             return self
         else:
             raise ValueError("Cannot collapse shadow type for single shadow mode")
 
     def save(self, filepath):
-        """Save shadow results to a NetCDF file"""
+        """
+        Save shadow results to a NetCDF file.
+        
+        Parameters
+        ----------
+        filepath : str
+            Path to save the NetCDF file. Extension .nc will be added if not present.
+        """
         dataset_to_save = self.dataset.copy()
         dataset_to_save.attrs['save_time'] = np.datetime64('now').astype(str)
         dataset_to_save.attrs['freq'] = self.freq
+        dataset_to_save.attrs['mode'] = self.mode
 
         if 'time' in dataset_to_save.coords:
             try:
@@ -138,7 +218,24 @@ class ShadowBase:
 
     @classmethod
     def load(cls, filepath):
-        """Load shadow results from a NetCDF file"""
+        """
+        Load shadow results from a NetCDF file.
+        
+        Parameters
+        ----------
+        filepath : str
+            Path to the NetCDF file to load
+            
+        Returns
+        -------
+        ShadowBase
+            New instance with loaded data
+            
+        Raises
+        ------
+        FileNotFoundError
+            If the specified file does not exist
+        """
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"File not found: {filepath}")
         
@@ -147,19 +244,25 @@ class ShadowBase:
         return cls(dataset)
 
     def __repr__(self):
+        """String representation of the shadow base object"""
         return self.dataset.__repr__().replace("xarray.Dataset", f"xarray.{self.__class__.__name__}")
     
     def __getattr__(self, name):
+        """Delegate attribute access to the underlying dataset if not found in this class"""
         try:
             return getattr(self.dataset, name)
         except AttributeError:
             raise AttributeError(f"Neither {self.__class__.__name__} nor its dataset has attribute '{name}'")
 
 class ShadowMap(ShadowBase):
-    """Class for grid-based shadow calculation results"""
+    """
+    Class for grid-based shadow calculation results with visualization capabilities.
+    
+    Extends ShadowBase to provide mapping and visualization of shadow patterns.
+    """
     def plot(self, norm=None, cmap="viridis", figsize=(10, 8), title="Shadow Map",
-            show=True, colorbar_label="Shadow Hours", save_path=None,
-            source_style=None, levels=None):
+             show=True, colorbar_label="Shadow Hours", save_path=None,
+             source_style=None, levels=None):
         """
         Plot the accumulated shadow hours on a map with discrete color levels.
         
@@ -193,16 +296,12 @@ class ShadowMap(ShadowBase):
         ax : matplotlib.axes.Axes
             The axes object containing the plot.
         """
-        import numpy as np
-        import matplotlib.pyplot as plt
-        from matplotlib.colors import BoundaryNorm
-        
+
         shadow_hours = np.sum(np.sum(self.get_combined_shadow(), axis=-1) / self.freq, axis=0).squeeze()
         max_val = np.max(shadow_hours.values)
         
         if levels is None:
             levels = [0, 1, 2, 5]
-            
             current = levels[-1]
             while current * 2 <= max_val:
                 current *= 2
@@ -212,32 +311,32 @@ class ShadowMap(ShadowBase):
         
         fig, ax = plt.subplots(figsize=figsize)
         
-        masked_data = np.ma.masked_where(
-            (shadow_hours <= levels[0]) | (shadow_hours >= levels[-1]), 
-            shadow_hours
-        )
-        
         cmap_obj = plt.cm.get_cmap(cmap)
-        norm = BoundaryNorm(levels, cmap_obj.N)
+        if norm is None:
+            norm = BoundaryNorm(levels, cmap_obj.N)
         
-        im = ax.pcolormesh(self.dataset.x, self.dataset.y, masked_data, 
-                        cmap=cmap_obj, norm=norm, shading='nearest')
+        im = ax.pcolormesh(self.dataset.x, self.dataset.y, shadow_hours, 
+                           cmap=cmap_obj, norm=norm, shading='nearest')
         
-        cbar = plt.colorbar(im, ax=ax, label=colorbar_label, ticks=levels)
+        plt.colorbar(im, ax=ax, label=colorbar_label, ticks=levels, extend = "max")
         
         default_style = {'color': 'k', 's': 50, 'marker': 'x', 'label': 'Source'}
         if source_style is not None:
             default_style.update(source_style)
         
         if self.mode != "combined":
-            ax.scatter(self.src_x, self.src_y, **default_style)
+            try:
+                if hasattr(self, 'src_x') and hasattr(self, 'src_y'):
+                    ax.scatter(self.src_x, self.src_y, **default_style)
+                    ax.legend()
+            except AttributeError:
+                pass
         
         ax.set(xlabel="Longitude", 
-            ylabel="Latitude",
-            title=title,
-            aspect="equal")
+               ylabel="Latitude",
+               title=title,
+               aspect="equal")
         
-        ax.legend()
         ax.grid(True, alpha=0.3)
         plt.tight_layout()
         
@@ -258,8 +357,8 @@ class ShadowMap(ShadowBase):
         """
         Generate and optionally save animations of shadow movement over time.
         
-        Parameters:
-        -----------
+        Parameters
+        ----------
         fig : matplotlib.figure.Figure, optional
             Pre-existing figure to use for animation. If None, a new figure will be created.
         ax : matplotlib.axes.Axes, optional
@@ -277,22 +376,29 @@ class ShadowMap(ShadowBase):
         legend_position : str, default 'bottom'
             Position for the legend: 'bottom', 'right', or 'none' to hide.
             
-        Returns:
-        --------
+        Returns
+        -------
         matplotlib.animation.FuncAnimation
             Animation object that must be stored in a variable to prevent garbage collection.
         """
-
-        times = pd.DatetimeIndex(self.dataset.coords['time'].values, tz="UTC").tz_convert(self.dataset.attrs['tz'])
         
-        times = times[::step]
-        indices = np.arange(0, len(self.dataset.coords['time']), step)
+        # Convert time values and create indices for animation frames
+        try:
+            timezone = self.dataset.attrs.get('tz', 'UTC')
+            times = pd.DatetimeIndex(self.dataset.coords['time'].values, tz="UTC")
+            times = times.tz_convert(timezone)
+            times = times[::step]
+            indices = np.arange(0, len(self.dataset.coords['time']), step)
+        except (KeyError, AttributeError, ValueError) as e:
+            raise ValueError(f"Error processing time data: {e}")
         
+        # Create figure and axes if needed
         if fig is None and ax is None:
             fig, ax = plt.subplots(figsize=(12, 8))
         elif fig is None or ax is None:
             raise ValueError("Both fig and ax must be provided or neither")
         
+        # Define color scheme
         if custom_colors is None:
             if self.mode == "combined":
                 colors = [
@@ -309,11 +415,12 @@ class ShadowMap(ShadowBase):
         else:
             colors = custom_colors
         
+        # Create colormap and normalization
         cmap = ListedColormap(colors)
         bounds = [-0.5, 0.5, 1.5] if self.mode == "combined" else [-0.5, 0.5, 1.5, 2.5, 3.5]
         norm = BoundaryNorm(bounds, cmap.N)
         
-        # Create patches for legend
+        # Create legend elements
         legend_patches = []
         legend_labels = []
         
@@ -321,24 +428,24 @@ class ShadowMap(ShadowBase):
             legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[1], ec='none'))
             legend_labels.append('Shadow')
         else:
-            # Only add rotor shadow to legend if it exists
-            has_rotor = self.mode in ["both", "rotor"]
-            if has_rotor:
-                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[1], ec='none', label='Rotor shadow'))
+            if self.mode in ["both", "rotor"]:
+                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[1], ec='none'))
                 legend_labels.append('Rotor shadow')
             
-            # Only add tower shadow to legend if it exists
-            has_tower = self.mode in ["both", "tower"]
-            if has_tower:
-                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[2], ec='none', label='Tower shadow'))
+            if self.mode in ["both", "tower"]:
+                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[2], ec='none'))
                 legend_labels.append('Tower shadow')
             
-            # Only add overlapping shadow to legend if both shadow types exist
-            if has_rotor and has_tower:
-                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[3], ec='none', label='Overlapping shadow'))
+            if self.mode == "both":
+                legend_patches.append(plt.Rectangle((0, 0), 1, 1, fc=colors[3], ec='none'))
                 legend_labels.append('Overlapping shadow')
         
-        sources = ax.scatter(self.src_x, self.src_y, color="k", label='Sources', marker = "2", s = 50)
+        # Plot source locations if available
+        try:
+            if hasattr(self, 'src_x') and hasattr(self, 'src_y'):
+                ax.scatter(self.src_x, self.src_y, color="k", label='Sources', marker="2", s=50)
+        except Exception:
+            pass
         
         timestamp = ax.text(0.02, 0.98, '', transform=ax.transAxes, 
                         verticalalignment='top', fontsize=10, 
@@ -353,7 +460,7 @@ class ShadowMap(ShadowBase):
                 ax.legend(
                     legend_elements, legend_labels,
                     loc='upper center', bbox_to_anchor=(0.5, -0.12),
-                    ncol=min(len(legend_elements), 5)
+                    ncol=min(len(legend_elements), fig.get_size_inches()[0]//2)
                 )
             elif legend_position == 'right':
                 ax.legend(
@@ -362,8 +469,6 @@ class ShadowMap(ShadowBase):
                 )
         
         x, y = self.dataset.x.values, self.dataset.y.values
-        
-
         template = np.zeros((len(y), len(x)), dtype=int)    
         
         mesh = ax.pcolormesh(x, y, template, cmap=cmap, norm=norm, shading='nearest')
@@ -378,22 +483,19 @@ class ShadowMap(ShadowBase):
         ax.grid(alpha=0.3)
         
         def update(frame):
-            """Update function for animation frames based on index"""
+            """Update function for animation frames"""
             idx = indices[frame]
             
             if self.mode == "combined":
                 shadow_data = np.max(self.dataset['Combined shadow'].isel(time=idx), axis=0).squeeze().values.astype(int)
             else:
-                # Initialize empty arrays for rotor and tower shadows
                 rotor = np.zeros_like(template, dtype=bool)
                 tower = np.zeros_like(template, dtype=bool)
                 
-                # Only access rotor shadow if it exists
-                if has_rotor:
+                if self.mode in ["both", "rotor"]:
                     rotor = np.max(self.dataset['Rotor shadow'].isel(time=idx), axis=0).squeeze().values
                     
-                # Only access tower shadow if it exists
-                if has_tower:
+                if self.mode in ["both", "tower"]:
                     tower = np.max(self.dataset['Tower shadow'].isel(time=idx), axis=0).squeeze().values
                 
                 shadow_data = np.zeros_like(template, dtype=int)
@@ -422,7 +524,6 @@ class ShadowMap(ShadowBase):
                 print(f"Error saving animation: {e}")
 
         return anim
-
 
 class ShadowResult(ShadowBase):
     """Class for receptor-based shadow calculation results"""
@@ -509,13 +610,14 @@ class ShadowResult(ShadowBase):
                         ha=ha,
                         va=va)
             
-            for i, (x, y, wt_id) in enumerate(zip(turbine_x, turbine_y, turbine_ids)):
-                ax.annotate(f"wt{wt_id}", 
-                        xy=(x, y),
-                        xytext=(0, 7), 
-                        textcoords='offset points',
-                        ha='center',
-                        va='bottom')
+            if not np.isnan([turbine_x, turbine_y]).any():
+                for i, (x, y, wt_id) in enumerate(zip(turbine_x, turbine_y, turbine_ids)):
+                    ax.annotate(f"wt{wt_id}", 
+                            xy=(x, y),
+                            xytext=(0, 7), 
+                            textcoords='offset points',
+                            ha='center',
+                            va='bottom')
         
         cbar = plt.colorbar(sc, ax=ax)
         cbar.set_label('Shadow Hours')
@@ -552,7 +654,6 @@ class ShadowResult(ShadowBase):
         turbine_labels : list of str or None
             Custom labels for each turbine
         """
-        # Get data based on mode
         if self.mode == "combined":
             shadow_data = self.dataset["Combined shadow"]
         elif self.mode == "rotor":
@@ -666,9 +767,8 @@ class ShadowResult(ShadowBase):
                                 ("Tower", 2, 0.55), 
                                 ("Rotor", 1, 0.2)
                             ]:
-                                if np.any(shadow_2d == value):
-                                    legend_items[turbine_name][shadow_type] = mpatches.Patch(
-                                        color=base_rgba[:3], alpha=alpha)
+                                legend_items[turbine_name][shadow_type] = mpatches.Patch(
+                                    color=base_rgba[:3], alpha=alpha)
 
             altitude = rec_celestial_coords[receptor_idx, :, 1]
             transitions = np.diff((altitude > 0).astype(int))
@@ -751,7 +851,6 @@ class ShadowResult(ShadowBase):
             turbine_names = sorted(list(legend_items.keys()), 
                         key=lambda x: int(x.split()[-1]) if x.split()[-1].isdigit() else x)
             
-            # Use different shadow types based on mode
             shadow_types = ["Shadow"] if self.mode == "combined" else ["Both", "Tower", "Rotor"]
 
             handles, labels = [], []
@@ -761,7 +860,6 @@ class ShadowResult(ShadowBase):
                         handles.append(legend_items[turbine][shadow_type])
                         labels.append(f"{turbine} ({shadow_type})")
 
-            # Only create legend if there are items to show
             if handles:
                 fig.legend(handles=handles, labels=labels, loc='lower center', 
                         bbox_to_anchor=(0.5, 0), ncol=len(turbine_names), frameon=True)

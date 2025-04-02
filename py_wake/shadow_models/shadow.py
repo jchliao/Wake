@@ -19,8 +19,8 @@ except ImportError:
     is_numba_available = False
 
 class ShadowModel:
-    def __init__(self, src_x, src_y, src_h, src_crs,
-                 turbine_diameter, tower_diameter, time, wind_direction,
+    def __init__(self, src_x, src_y, src_h, turbine_diameter, tower_diameter, 
+                 time, wind_direction, src_crs = "EPSG:4326",
                  elevation_function=lambda x, y: np.zeros(np.shape(x))):
         """
         Model for calculating shadow flicker from wind turbines.
@@ -51,29 +51,37 @@ class ShadowModel:
         """
         self.elevation_function = elevation_function
         self.src_x, self.src_y = src_x, src_y
+        if src_crs != "EPSG:4326":
+            raise ValueError("Only EPSG:4326 is currently supported for turbine positions")
         self.src_crs = src_crs
         self.src_converter = CoordinateConverter(self.src_x, self.src_y, self.src_crs)
         self.turbine_diameter = np.zeros_like(src_x) + turbine_diameter
         self.tower_diameter = np.zeros_like(src_x) + tower_diameter
         self.src_h = np.zeros_like(src_x) + src_h
         self.time = pd.DatetimeIndex(time)
+        
+        if self.time.tz is None:
+            self.time = self.time.tz_localize("UTC") # Assume UTC if no timezone is provided
+        
+        if len(self.time) > 1:
+            time_diffs = np.diff(time)
+            if not np.all(time_diffs == time_diffs[0]):  # All samples are consistent
+                raise ValueError("Inconsistent sampling rate detected in time series")
+            try:
+                seconds = time_diffs[0].total_seconds()
+            except AttributeError:
+                seconds = time_diffs[0].astype('timedelta64[s]').astype(float)
 
-        time_diffs = np.diff(time)
-        if not np.all(time_diffs == time_diffs[0]):  # All samples are consistent
-            raise ValueError("Inconsistent sampling rate detected in time series")
-        try:
-            seconds = time_diffs[0].total_seconds()
-        except AttributeError:
-            seconds = time_diffs[0].astype('timedelta64[s]').astype(float)
-
-        self.freq = 3600 / seconds
+            self.freq = 3600 / seconds
+        else:
+            self.freq = np.inf
         self.wind_direction_angles = wind_direction
         self.turbine_dir_vector = np.column_stack((-np.sin(np.radians(self.wind_direction_angles)), 
                                                     -np.cos(np.radians(self.wind_direction_angles)), 
                                                     np.zeros_like(self.wind_direction_angles)))
         self.src_z = elevation_function(src_x, src_y) + self.src_h
         
-        if np.any(self.src_h < self.tower_diameter/2):
+        if np.any(self.src_h < self.turbine_diameter/2):
             raise ValueError("Rotor hub height cannot be less than half the rotor diameter!")
         
         self.n_src = len(src_x)
@@ -262,13 +270,13 @@ class ShadowModel:
         n_turbine_batches = (n_turbines + turbine_batch_size - 1) // turbine_batch_size
         total_batches = n_time_batches * n_receptor_batches * n_turbine_batches
 
-        self.result_size_check(n_times, n_turbines, n_receptors)
+        self.result_size_check(n_times, n_turbines, n_receptors, mode)
 
         rotor_shadow = None
         tower_shadow = None
-        if mode in ["rotor", "both"]:
+        if mode in ["rotor", "both", "combined"]:
             rotor_shadow = np.zeros((n_turbines, n_receptors, n_times), dtype=np.bool_)
-        if mode in ["tower", "both"]:
+        if mode in ["tower", "both", "combined"]:
             tower_shadow = np.zeros((n_turbines, n_receptors, n_times), dtype=np.bool_)
 
         all_rec_coords = np.column_stack((rec_x, rec_y, rec_z))
@@ -301,7 +309,7 @@ class ShadowModel:
                         batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
                         batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
-                        if mode.lower() in ["rotor", "both"]:
+                        if mode.lower() in ["rotor", "both", "combined"]:
                             rotor_shadow[s_slice, r_slice, time_slice] = (
                                 self._calculate_rotor_shadow_batch_numba if self.use_numba 
                                 else self._calculate_rotor_shadow_batch_numpy
@@ -312,7 +320,7 @@ class ShadowModel:
                                 self.turbine_diameter
                             )
 
-                        if mode.lower() in ["tower", "both"]:
+                        if mode.lower() in ["tower", "both", "combined"]:
                             tower_shadow[s_slice, r_slice, time_slice] = (
                                 self._calculate_tower_shadow_batch_numba if self.use_numba 
                                 else self._calculate_tower_shadow_batch_numpy
@@ -341,14 +349,13 @@ class ShadowModel:
 
         return rotor_shadow, tower_shadow
 
-    def result_size_check(self, n_times, n_turbines, n_receptors):
+    def result_size_check(self, n_times, n_turbines, n_receptors, mode):
         array_size = n_turbines * n_receptors * n_times * np.dtype(np.bool_).itemsize
-        size_gb = array_size / (1024**3)
-    
+        n_arrays = 2 if mode == "both" else 1
+        size_gb = array_size / (1024**3) * n_arrays
         if size_gb > 1:  # Warning threshold of 1GB
             warnings.warn(
-                f"Large shadow arrays detected! Each shadow array will use {size_gb:.2f} GB of memory. "
-                f"Total memory for both arrays: {2*size_gb:.2f} GB",
+                f"Large shadow arrays detected! The shadow array will use {size_gb:.2f} GB of memory.",
                 RuntimeWarning
             )
 
@@ -395,11 +402,11 @@ class ShadowModel:
             rotor_shadow, tower_shadow = self.__call__(x_j, y_j, h_j, rec_crs, mode)
             
             n_turbines = len(self.src_x)
-            
+                        
             attrs = {
                     'created': np.datetime64('now').astype(str),
                     'model': 'ShadowModel',
-                    'tz' : self.time.tz.zone,
+                    'tz' : str(self.time.tz),
                     'freq': self.freq,
                     'src_crs': self.src_crs,
                     'mode' : mode
@@ -419,15 +426,15 @@ class ShadowModel:
                     'tower_diameter': ('wt', self.tower_diameter)
                 }
                 
-                if rotor_shadow is not None:
-                    data_vars['Rotor shadow'] = (('wt', 'rec', 'time'), rotor_shadow)
+                if mode == "combined":
+                    data_vars['Combined shadow'] = (('wt', 'rec', 'time'), rotor_shadow | tower_shadow)
                 else:
-                    data_vars['Rotor shadow'] = None
-                    
-                if tower_shadow is not None:
-                    data_vars['Tower shadow'] = (('wt', 'rec', 'time'), tower_shadow)
-                else:
-                    data_vars['Tower shadow'] = None
+                    if mode in ["rotor", "both"]:
+                        data_vars['Rotor shadow'] = (('wt', 'rec', 'time'), rotor_shadow)
+
+                    if mode in ["tower", "both"]:
+                        data_vars['Tower shadow'] = (('wt', 'rec', 'time'), tower_shadow)
+
                 coords = {
                     'wt': np.arange(n_turbines),
                     'rec': np.arange(n_receptors),
@@ -447,16 +454,17 @@ class ShadowModel:
                     'tower_diameter': ('wt', self.tower_diameter)
                 }
                 
-                if rotor_shadow is not None:
-                    data_vars['Rotor shadow'] = (('wt', 'y', 'x', 'time'),
+                if mode == "combined":
+                    data_vars['Combined shadow'] = (('wt', 'rec', 'time'), rotor_shadow | tower_shadow)
+                else:
+                    if mode in ["rotor", "both"]:
+                        data_vars['Rotor shadow'] = (('wt', 'y', 'x', 'time'),
                                     rotor_shadow.reshape((n_turbines,) + X.shape + (rotor_shadow.shape[2],)))
-                else:
-                    data_vars['Rotor shadow'] = None
-                if tower_shadow is not None:
-                    data_vars['Tower shadow'] = (('wt', 'y', 'x', 'time'),
+
+                    if mode in ["tower", "both"]:
+                        data_vars['Tower shadow'] = (('wt', 'y', 'x', 'time'),
                                     tower_shadow.reshape((n_turbines,) + X.shape + (tower_shadow.shape[2],)))
-                else:
-                    data_vars['Tower shadow'] = None
+                
                 coords = {
                     'wt': np.arange(n_turbines),
                     'x': X[0], 
@@ -479,7 +487,7 @@ class ShadowModel:
         longitude, latitude = self.src_converter.to_wgs84()
         sun_vectors, _ = solar_position(self.time, latitude, longitude)
         
-        rec_x, rec_y, _, _ = rec_converter.to_utm(zone = self.src_converter.get_utm_zone()[0])
+        rec_x, rec_y, _, _ = rec_converter.to_utm(*self.src_converter.get_zone())
         
         rotor_shadow, tower_shadow = self.shadow_tracing(rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, batch_size)
         return rotor_shadow, tower_shadow
@@ -501,7 +509,7 @@ if __name__ == "__main__":
     n_days=30
     wd, ws, ws_std = [d[k][:6*24*n_days] for k in ['wd', 'ws', 'ws_std']]
     ti = np.minimum(ws_std/ws,.5)
-    time_stamp = pd.date_range("2024-12-01 00:00:00", "2024-12-01 23:59:59", freq="min", tz = "Europe/Copenhagen")
+    time_stamp = pd.date_range("2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz = "Europe/Copenhagen")
     ws = np.ones(len(time_stamp))*10
     wd = np.random.uniform(0, 0, len(time_stamp))
     wt = WindTurbine(name="test",
@@ -536,9 +544,9 @@ if __name__ == "__main__":
     sm = sim_res_time.shadow_model(src_crs)
     
     rec_crs = "EPSG:4326"
-    mode = "both"
+    mode = "combined"
 
-    res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 1000), y=np.linspace(54.99, 55.01, 1000), h=0), rec_crs = rec_crs, mode = mode)
+    res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 100), y=np.linspace(54.99, 55.01, 100), h=0), rec_crs = rec_crs, mode = mode)
 
     anim = res.sel().animate()
     plt.show()
