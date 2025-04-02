@@ -13,10 +13,10 @@ from py_wake.shadow_models.utm_converter import CoordinateConverter
 try:
     from numba import jit, prange
     is_numba_available = True
-except ImportError:
-    import warnings
+except Exception:
     warnings.warn("Numba not available. Using slower NumPy implementations.", RuntimeWarning)
     is_numba_available = False
+
 
 class ShadowModel:
     def __init__(self, src_x, src_y, src_h, turbine_diameter, tower_diameter, 
