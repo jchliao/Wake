@@ -678,7 +678,7 @@ class ShadowResult(ShadowBase):
             label="Receptors",
         )
 
-        wt = ax.scatter(
+        ax.scatter(
             turbine_x,
             turbine_y,
             marker="2",
