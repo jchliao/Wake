@@ -3,6 +3,7 @@ import numpy as np
 
 class CoordinateConverter:
     """A class to handle coordinate transformations between different coordinate reference systems. Based on github.com/Turbo87/utm/"""
+
     WGS84 = "EPSG:4326"
 
     K0 = 0.9996
@@ -20,15 +21,15 @@ class CoordinateConverter:
     _E4 = _E3 * _E
     _E5 = _E4 * _E
 
-    M1 = (1 - E / 4 - 3 * E2 / 64 - 5 * E3 / 256)
-    M2 = (3 * E / 8 + 3 * E2 / 32 + 45 * E3 / 1024)
-    M3 = (15 * E2 / 256 + 45 * E3 / 1024)
-    M4 = (35 * E3 / 3072)
+    M1 = 1 - E / 4 - 3 * E2 / 64 - 5 * E3 / 256
+    M2 = 3 * E / 8 + 3 * E2 / 32 + 45 * E3 / 1024
+    M3 = 15 * E2 / 256 + 45 * E3 / 1024
+    M4 = 35 * E3 / 3072
 
-    P2 = (3 / 2 * _E - 27 / 32 * _E3 + 269 / 512 * _E5)
-    P3 = (21 / 16 * _E2 - 55 / 32 * _E4)
-    P4 = (151 / 96 * _E3 - 417 / 128 * _E5)
-    P5 = (1097 / 512 * _E4)
+    P2 = 3 / 2 * _E - 27 / 32 * _E3 + 269 / 512 * _E5
+    P3 = 21 / 16 * _E2 - 55 / 32 * _E4
+    P4 = 151 / 96 * _E3 - 417 / 128 * _E5
+    P5 = 1097 / 512 * _E4
 
     ZONE_LETTERS = "CDEFGHJKLMNPQRSTUVWXX"
 
@@ -50,10 +51,12 @@ class CoordinateConverter:
 
         if np.any((lat < -80) | (lat > 84)):
             raise ValueError(
-                'latitude out of range (must be between 80 deg S and 84 deg N)')
+                "latitude out of range (must be between 80 deg S and 84 deg N)"
+            )
         if np.any((lon < -180) | (lon > 180)):
             raise ValueError(
-                'longitude out of range (must be between 180 deg W and 180 deg E)')
+                "longitude out of range (must be between 180 deg W and 180 deg E)"
+            )
 
     @staticmethod
     def _check_utm(e, n, strict=True):
@@ -63,20 +66,22 @@ class CoordinateConverter:
 
             if np.any((e < 100000) | (e >= 1000000)):
                 raise ValueError(
-                    'easting out of range (must be between 100,000 m and 999,999 m)')
+                    "easting out of range (must be between 100,000 m and 999,999 m)"
+                )
             if np.any((n < 0) | (n > 10000000)):
                 raise ValueError(
-                    'northing out of range (must be between 0 m and 10,000,000 m)')
+                    "northing out of range (must be between 0 m and 10,000,000 m)"
+                )
 
     @staticmethod
     def _check_zone(zn, zl=None):
         if not 1 <= zn <= 60:
             raise ValueError(
-                'zone number out of range (must be between 1 and 60)')
+                "zone number out of range (must be between 1 and 60)")
 
-        if zl and zl not in 'CDEFGHJKLMNPQRSTUVWX':
+        if zl and zl not in "CDEFGHJKLMNPQRSTUVWX":
             raise ValueError(
-                'zone letter out of range (must be between C and X)')
+                "zone letter out of range (must be between C and X)")
 
     @staticmethod
     def zone_to_lon(zone):
@@ -93,7 +98,7 @@ class CoordinateConverter:
 
     @staticmethod
     def get_zone_num(lat, lon):
-        if hasattr(lat, '__len__') and len(lat) > 1:
+        if hasattr(lat, "__len__") and len(lat) > 1:
             mlat = np.mean(lat)
             mlon = np.mean(lon)
         else:
@@ -119,7 +124,7 @@ class CoordinateConverter:
 
     @staticmethod
     def get_zone_letter(lat):
-        if hasattr(lat, '__len__') and len(lat) > 0:
+        if hasattr(lat, "__len__") and len(lat) > 0:
             lat = lat.flat[0]
 
         if -80 <= lat <= 84:
@@ -169,15 +174,13 @@ class CoordinateConverter:
 
         else:
             raise ValueError(
-                f"Conversion from {
-                    self.crs} to {target} not supported")
+                f"Conversion from {self.crs} to {target} not supported")
 
-    def _ll_to_utm(self, lat, lon, force_zone=None,
-                   force_n=None, force_zl=None):
+    def _ll_to_utm(self, lat, lon, force_zone=None, force_n=None, force_zl=None):
         self._check_latlon(lat, lon)
 
         if force_zl and force_n is not None:
-            raise ValueError('set either force_zl or force_n, but not both')
+            raise ValueError("set either force_zl or force_n, but not both")
 
         lat = np.asarray(lat)
         lon = np.asarray(lon)
@@ -203,7 +206,7 @@ class CoordinateConverter:
             zl = force_zl
 
         if force_n is None:
-            is_n = (zl >= 'N')
+            is_n = zl >= "N"
         else:
             is_n = force_n
 
@@ -224,18 +227,36 @@ class CoordinateConverter:
         a5 = a4 * a
         a6 = a5 * a
 
-        m = self.R * (self.M1 * lat_rad -
-                      self.M2 * np.sin(2 * lat_rad) +
-                      self.M3 * np.sin(4 * lat_rad) -
-                      self.M4 * np.sin(6 * lat_rad))
+        m = self.R * (
+            self.M1 * lat_rad
+            - self.M2 * np.sin(2 * lat_rad)
+            + self.M3 * np.sin(4 * lat_rad)
+            - self.M4 * np.sin(6 * lat_rad)
+        )
 
-        e = self.K0 * n_val * (a +
-                               a3 / 6 * (1 - tan_lat2 + c) +
-                               a5 / 120 * (5 - 18 * tan_lat2 + tan_lat4 + 72 * c - 58 * self.E_P2)) + 500000
+        e = (
+            self.K0
+            * n_val
+            * (
+                a
+                + a3 / 6 * (1 - tan_lat2 + c)
+                + a5 / 120 * (5 - 18 * tan_lat2 + tan_lat4 +
+                              72 * c - 58 * self.E_P2)
+            )
+            + 500000
+        )
 
-        n = self.K0 * (m + n_val * tan_lat * (a2 / 2 +
-                                              a4 / 24 * (5 - tan_lat2 + 9 * c + 4 * c**2) +
-                                              a6 / 720 * (61 - 58 * tan_lat2 + tan_lat4 + 600 * c - 330 * self.E_P2)))
+        n = self.K0 * (
+            m
+            + n_val
+            * tan_lat
+            * (
+                a2 / 2
+                + a4 / 24 * (5 - tan_lat2 + 9 * c + 4 * c**2)
+                + a6 / 720 * (61 - 58 * tan_lat2 + tan_lat4 +
+                              600 * c - 330 * self.E_P2)
+            )
+        )
 
         if not is_n:
             n += 10000000
@@ -248,16 +269,16 @@ class CoordinateConverter:
             self._check_zone(zone, zl)
 
         if not zl and northern is None:
-            raise ValueError('either zl or northern needs to be set')
+            raise ValueError("either zl or northern needs to be set")
         elif zl and northern is not None:
-            raise ValueError('set either zl or northern, but not both')
+            raise ValueError("set either zl or northern, but not both")
 
         e = np.asarray(e)
         n = np.asarray(n)
 
         if zl:
             zl = zl.upper()
-            is_n = (zl >= 'N')
+            is_n = zl >= "N"
         else:
             is_n = northern
 
@@ -267,11 +288,13 @@ class CoordinateConverter:
         m = y / self.K0
         mu = m / (self.R * self.M1)
 
-        p_rad = (mu +
-                 self.P2 * np.sin(2 * mu) +
-                 self.P3 * np.sin(4 * mu) +
-                 self.P4 * np.sin(6 * mu) +
-                 self.P5 * np.sin(8 * mu))
+        p_rad = (
+            mu
+            + self.P2 * np.sin(2 * mu)
+            + self.P3 * np.sin(4 * mu)
+            + self.P4 * np.sin(6 * mu)
+            + self.P5 * np.sin(8 * mu)
+        )
 
         p_sin = np.sin(p_rad)
         p_sin2 = p_sin * p_sin
@@ -299,13 +322,20 @@ class CoordinateConverter:
         d6 = d5 * d
 
         lat = p_rad - (p_tan / r) * (
-            d2 / 2 -
-            d4 / 24 * (5 + 3 * p_tan2 + 10 * c - 4 * c2 - 9 * self.E_P2) +
-            d6 / 720 * (61 + 90 * p_tan2 + 298 * c + 45 * p_tan4 - 252 * self.E_P2 - 3 * c2))
+            d2 / 2
+            - d4 / 24 * (5 + 3 * p_tan2 + 10 * c - 4 * c2 - 9 * self.E_P2)
+            + d6
+            / 720
+            * (61 + 90 * p_tan2 + 298 * c + 45 * p_tan4 - 252 * self.E_P2 - 3 * c2)
+        )
 
-        lon = (d -
-               d3 / 6 * (1 + 2 * p_tan2 + c) +
-               d5 / 120 * (5 - 2 * c + 28 * p_tan2 - 3 * c2 + 8 * self.E_P2 + 24 * p_tan4)) / p_cos
+        lon = (
+            d
+            - d3 / 6 * (1 + 2 * p_tan2 + c)
+            + d5
+            / 120
+            * (5 - 2 * c + 28 * p_tan2 - 3 * c2 + 8 * self.E_P2 + 24 * p_tan4)
+        ) / p_cos
 
         clon = self.zone_to_lon(zone)
         lon = self._norm_angle(lon + np.radians(clon))
@@ -325,7 +355,7 @@ class CoordinateConverter:
         lon, lat = self.get_wgs84()
         zone = self.get_zone_num(lat, lon)
         zl = self.get_zone_letter(lat)
-        hemi = 'N' if zl >= 'N' else 'S'
+        hemi = "N" if zl >= "N" else "S"
 
         return zone, hemi
 
@@ -335,20 +365,22 @@ class CoordinateConverter:
             zone = zone or calc_zone
             hemi = hemi or calc_hemi
 
-        south = "+south " if hemi == 'S' else ""
-        utm_crs = f"+proj=utm +zone={zone} {south}+ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+        south = "+south " if hemi == "S" else ""
+        utm_crs = (
+            f"+proj=utm +zone={zone} {south}+ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+        )
 
         return utm_crs, zone, hemi
 
     def to_utm(self, zone=None, hemi=None):
         if self.crs == self.WGS84:
-            is_n = None if hemi is None else (hemi == 'N')
+            is_n = None if hemi is None else (hemi == "N")
             e, n, zone_num, zl = self._ll_to_utm(
                 self.y, self.x, force_zone=zone, force_n=is_n
             )
 
             if hemi is None:
-                hemi = 'N' if zl >= 'N' else 'S'
+                hemi = "N" if zl >= "N" else "S"
 
             return e, n, zone_num, hemi
         else:

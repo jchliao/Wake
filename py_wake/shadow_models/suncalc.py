@@ -42,11 +42,11 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
         dates = pd.to_datetime(dates)
 
     if dates.tz is None:
-        dates = dates.tz_localize('UTC')
+        dates = dates.tz_localize("UTC")
     else:
-        dates = dates.tz_convert('UTC')
+        dates = dates.tz_convert("UTC")
 
-    epoch_start = pd.Timestamp('1970-01-01', tz='UTC')
+    epoch_start = pd.Timestamp("1970-01-01", tz="UTC")
     delta = dates - epoch_start
     ms = np.array(delta.total_seconds() * 1000.0)
     julian = ms / dayMs + J1970
@@ -74,17 +74,14 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
 
     H = rad * (280.16 + 360.9856235 * days) - lw - ra
 
-    alt = np.arcsin(
-        np.sin(phi) *
-        np.sin(dec) +
-        np.cos(phi) *
-        np.cos(dec) *
-        np.cos(H))
+    alt = np.arcsin(np.sin(phi) * np.sin(dec) +
+                    np.cos(phi) * np.cos(dec) * np.cos(H))
 
     alt_deg = alt / rad
     safe_alt_deg = np.maximum(alt_deg, 0.1)
-    refraction_arcmin = 1.02 / \
-        np.tan((safe_alt_deg + 10.3 / (safe_alt_deg + 5.11)) * rad)
+    refraction_arcmin = 1.02 / np.tan(
+        (safe_alt_deg + 10.3 / (safe_alt_deg + 5.11)) * rad
+    )
 
     pressure_correction = pressure / 101.0
     temperature_correction = 283 / (273 + temperature)
@@ -93,8 +90,11 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
     refraction_rad = refraction_arcmin * (rad / 60.0)
     alt_corrected = alt + refraction_rad
 
-    az = np.arctan2(np.sin(H), np.cos(H) * np.sin(phi) -
-                    np.tan(dec) * np.cos(phi)) + np.pi
+    az = (
+        np.arctan2(np.sin(H), np.cos(H) * np.sin(phi) -
+                   np.tan(dec) * np.cos(phi))
+        + np.pi
+    )
 
     x = np.cos(alt_corrected) * np.sin(az)
     y = np.cos(alt_corrected) * np.cos(az)
@@ -109,8 +109,9 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
 if __name__ == "__main__":
     import matplotlib.pyplot as plt
 
-    time_series = pd.date_range("2024-01-01 12:00:00", "2024-01-01 12:30:00",
-                                freq="min", tz="Europe/Copenhagen")
+    time_series = pd.date_range(
+        "2024-01-01 12:00:00", "2024-01-01 12:30:00", freq="min", tz="Europe/Copenhagen"
+    )
     solar_vector, celestial_coord = solar_position(time_series, [55], [12])
 
     celestial_coord *= 180 / np.pi
