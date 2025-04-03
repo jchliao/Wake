@@ -325,11 +325,7 @@ class ShadowModel:
             len(receptor_batches) * len(turbine_batches)
 
         with tqdm(total=total_batches, desc="Processing shadow batches") as pbar:
-            for (
-                (t_start, t_end),
-                (r_start, r_end),
-                (s_start, s_end),
-            ) in itertools.product(time_batches, receptor_batches, turbine_batches):
+            for ((t_start, t_end), (r_start, r_end), (s_start, s_end)) in itertools.product(time_batches, receptor_batches, turbine_batches):
 
                 time_slice = slice(t_start, t_end)
                 r_slice = slice(r_start, r_end)
@@ -344,19 +340,13 @@ class ShadowModel:
                 batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
-                if (
-                    mode.lower() in ["rotor", "both", "combined"]
-                    and rotor_shadow is not None
-                ):
+                if (mode.lower() in ["rotor", "both", "combined"] and rotor_shadow is not None):
                     calculator = (
                         self._calculate_rotor_shadow_batch_numba if self.use_numba else self._calculate_rotor_shadow_batch_numpy)
                     rotor_shadow[s_slice, r_slice, time_slice] = calculator(
                         batch_lines_3d, batch_wind_dir, batch_sun_vectors, self.turbine_diameter)
 
-                if (
-                    mode.lower() in ["tower", "both", "combined"]
-                    and tower_shadow is not None
-                ):
+                if (mode.lower() in ["tower", "both", "combined"] and tower_shadow is not None):
                     calculator = (
                         self._calculate_tower_shadow_batch_numba if self.use_numba else self._calculate_tower_shadow_batch_numpy)
                     tower_shadow[s_slice, r_slice, time_slice] = calculator(
