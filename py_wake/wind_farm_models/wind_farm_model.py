@@ -692,7 +692,7 @@ class SimulationResult(xr.Dataset):
                                                     spl_jlkf.reshape(X.shape + (spl_jlkf.shape[1:])))},
                           coords={'x': X[0], 'y': Y[:, 0], 'wd': self.wd, 'ws': self.ws, 'freq': nm.freqs})
 
-    def shadow_model(self, src_crs, shadowModel=ShadowModel):
+    def shadow_model(self, src_crs="EPSG:4326", shadowModel=ShadowModel):
         return shadowModel(src_x=self.x.values, src_y=self.y.values, src_h=np.array(self.h.values), src_crs=src_crs,
                            turbine_diameter=self.windFarmModel.windTurbines.diameter(
                                self.type),

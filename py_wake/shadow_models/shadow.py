@@ -160,15 +160,15 @@ class ShadowModel:
                     if sun_vector[2] <= 0:
                         continue
 
-                    denom = (wind_dir[0] * sun_vector[0] + wind_dir[1]
-                             * sun_vector[1] + wind_dir[2] * sun_vector[2])
+                    denom = wind_dir[0] * sun_vector[0] + wind_dir[1] * \
+                        sun_vector[1] + wind_dir[2] * sun_vector[2]
 
                     if abs(denom) < 1e-10:
                         continue
 
                     line = lines_3d[k, i]
-                    numerator = (line[0] * wind_dir[0] + line[1]
-                                 * wind_dir[1] + line[2] * wind_dir[2])
+                    numerator = line[0] * wind_dir[0] + \
+                        line[1] * wind_dir[1] + line[2] * wind_dir[2]
                     si = -numerator / denom
 
                     if si >= 0:
@@ -253,11 +253,7 @@ class ShadowModel:
                     local_y_squared = (
                         tower_to_intersect_x * tower_to_intersect_x + tower_to_intersect_y * tower_to_intersect_y)
 
-                    if (
-                        local_y_squared <= tower_radii_squared[k]
-                        and tower_to_intersect_z >= -tower_heights[k]
-                        and tower_to_intersect_z <= 0
-                    ):
+                    if (local_y_squared <= tower_radii_squared[k] and tower_to_intersect_z >= -tower_heights[k] and tower_to_intersect_z <= 0):
                         result[k, i, t] = True
 
         return result
@@ -352,42 +348,21 @@ class ShadowModel:
                     mode.lower() in ["rotor", "both", "combined"]
                     and rotor_shadow is not None
                 ):
-                    calculator = (
-                        self._calculate_rotor_shadow_batch_numba
-                        if self.use_numba
-                        else self._calculate_rotor_shadow_batch_numpy
-                    )
+                    calculator = (self._calculate_rotor_shadow_batch_numbaif self.use_numba else self._calculate_rotor_shadow_batch_numpy)
                     rotor_shadow[s_slice, r_slice, time_slice] = calculator(
-                        batch_lines_3d,
-                        batch_wind_dir,
-                        batch_sun_vectors,
-                        self.turbine_diameter,
-                    )
+                        batch_lines_3d, batch_wind_dir, batch_sun_vectors, self.turbine_diameter)
 
                 if (
                     mode.lower() in ["tower", "both", "combined"]
                     and tower_shadow is not None
                 ):
-                    calculator = (
-                        self._calculate_tower_shadow_batch_numba
-                        if self.use_numba
-                        else self._calculate_tower_shadow_batch_numpy
-                    )
+                    calculator = (self._calculate_tower_shadow_batch_numbaif self.use_numbaelse self._calculate_tower_shadow_batch_numpy)
                     tower_shadow[s_slice, r_slice, time_slice] = calculator(
-                        batch_lines_3d,
-                        batch_sun_vectors,
-                        self.tower_diameter,
-                        self.src_h[s_slice]
-                        if hasattr(self.src_h, "__len__")
-                        else self.src_h,
-                    )
+                        batch_lines_3d, batch_sun_vectors, self.tower_diameter, self.src_h[s_slice]if hasattr(self.src_h, "__len__")else self.src_h)
 
                 pbar.update(1)
                 pbar.set_description(
-                    f"Processing: time {t_start+1}-{t_end}/{n_times}, "
-                    f"receptors {r_start+1}-{r_end}/{n_receptors}, "
-                    f"turbines {s_start+1}-{s_end}/{n_turbines}"
-                )
+                    f"Processing: time {t_start+1}-{t_end}/{n_times}, "f"receptors {r_start+1}-{r_end}/{n_receptors}, " f"turbines {s_start+1}-{s_end}/{n_turbines}")
 
         new_shape = (n_turbines,) + original_shape + (n_times,)
         if rotor_shadow is not None:
@@ -404,9 +379,7 @@ class ShadowModel:
         size_gb = array_size / (1024**3) * n_arrays
         if size_gb > 1:  # Warning threshold of 1GB
             warnings.warn(
-                f"Large shadow arrays detected! The shadow array will use {size_gb:.2f} GB of memory.",
-                RuntimeWarning,
-            )
+                f"Large shadow arrays detected! The shadow array will use {size_gb:.2f} GB of memory.", RuntimeWarning)
 
     def _get_grid(self, grid):
         if grid is None:
