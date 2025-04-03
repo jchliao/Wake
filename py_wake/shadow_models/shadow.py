@@ -127,20 +127,14 @@ class ShadowModel:
 
     @staticmethod
     # (i:n_sources, j:n_receivers, k:n_times, l:n_dim)
-    def _calculate_rotor_shadow_batch_numpy(
-        lines_3d, batch_wind_dir, batch_sun_vectors, src_D
-    ):
+    def _calculate_rotor_shadow_batch_numpy(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
         denom = np.einsum("kl, ikl -> ik", batch_wind_dir, batch_sun_vectors)
         epsilon = 1e-8
         denom = np.where(denom == 0, epsilon, denom)
-        si = (
-            -np.einsum("ijl, kl -> ijk", lines_3d, batch_wind_dir)
-            / denom[:, np.newaxis, :]
-        )
-        Psi_minus_center = (
-            lines_3d[:, :, np.newaxis, :]
-            + si[..., np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :]
-        )
+        si = (-np.einsum("ijl, kl -> ijk", lines_3d,
+              batch_wind_dir) / denom[:, np.newaxis, :])
+        Psi_minus_center = (lines_3d[:, :, np.newaxis, :] + si[...,
+                            np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :])
         squared_distances = np.sum(Psi_minus_center**2, axis=-1)
         radius_squared = (src_D[:, np.newaxis, np.newaxis] / 2) ** 2
         mask = squared_distances <= radius_squared
@@ -166,21 +160,15 @@ class ShadowModel:
                     if sun_vector[2] <= 0:
                         continue
 
-                    denom = (
-                        wind_dir[0] * sun_vector[0]
-                        + wind_dir[1] * sun_vector[1]
-                        + wind_dir[2] * sun_vector[2]
-                    )
+                    denom = (wind_dir[0] * sun_vector[0] + wind_dir[1]
+                             * sun_vector[1] + wind_dir[2] * sun_vector[2])
 
                     if abs(denom) < 1e-10:
                         continue
 
                     line = lines_3d[k, i]
-                    numerator = (
-                        line[0] * wind_dir[0]
-                        + line[1] * wind_dir[1]
-                        + line[2] * wind_dir[2]
-                    )
+                    numerator = (line[0] * wind_dir[0] + line[1]
+                                 * wind_dir[1] + line[2] * wind_dir[2])
                     si = -numerator / denom
 
                     if si >= 0:
@@ -197,62 +185,39 @@ class ShadowModel:
         return result
 
     @staticmethod
-    def _calculate_tower_shadow_batch_numpy(
-        lines_3d, sun_vectors_batch, tower_diameter, tower_height
-    ):
-        sun_perp = np.stack(
-            [
-                -sun_vectors_batch[..., 1],
-                sun_vectors_batch[..., 0],
-                np.zeros_like(sun_vectors_batch[..., 0]),
-            ],
-            axis=-1,
-        )
+    def _calculate_tower_shadow_batch_numpy(lines_3d, sun_vectors_batch, tower_diameter, tower_height):
+        sun_perp = np.stack([-sun_vectors_batch[..., 1], sun_vectors_batch[..., 0],
+                            np.zeros_like(sun_vectors_batch[..., 0]),], axis=-1,)
         sun_perp_norm = np.linalg.norm(
             sun_perp[..., :2], axis=-1, keepdims=True)
-        sun_perp = np.divide(
-            sun_perp,
-            sun_perp_norm,
-            out=np.zeros_like(sun_perp),
-            where=sun_perp_norm != 0,
-        )
+        sun_perp = np.divide(sun_perp, sun_perp_norm, out=np.zeros_like(
+            sun_perp), where=sun_perp_norm != 0,)
 
         sun_xy_norm = np.linalg.norm(sun_vectors_batch[..., :2], axis=-1)
-        sun_elevation = np.divide(
-            sun_vectors_batch[..., 2],
-            sun_xy_norm,
-            out=np.zeros_like(sun_vectors_batch[..., 2]),
-            where=sun_xy_norm != 0,
-        )
+        sun_elevation = np.divide(sun_vectors_batch[..., 2], sun_xy_norm, out=np.zeros_like(
+            sun_vectors_batch[..., 2]), where=sun_xy_norm != 0)
 
         perp_dist = np.einsum(
-            "ikl, ijl -> ijk", sun_vectors_batch[..., :2], lines_3d[..., :2]
-        )
+            "ikl, ijl -> ijk", sun_vectors_batch[..., :2], lines_3d[..., :2])
         parallel_dist = np.abs(
-            np.einsum("ikl, ijl -> ijk", sun_perp[..., :2], lines_3d[..., :2])
-        )
+            np.einsum("ikl, ijl -> ijk", sun_perp[..., :2], lines_3d[..., :2]))
 
         lines_xy_norm = np.linalg.norm(lines_3d[..., :2], axis=-1)
         receiver_elevation = np.where(
-            lines_xy_norm > 0, lines_3d[..., 2] / lines_xy_norm, np.inf
-        )
+            lines_xy_norm > 0, lines_3d[..., 2] / lines_xy_norm, np.inf)
 
         perp_mask = perp_dist < 0
         parallel_mask = parallel_dist > (
             tower_diameter / 2)[:, np.newaxis, np.newaxis]
         elevation_mask = (sun_elevation[:, np.newaxis, :] > 0) & (
-            sun_elevation[:, np.newaxis,
-                          :] <= receiver_elevation[:, :, np.newaxis]
-        )
+            sun_elevation[:, np.newaxis, :] <= receiver_elevation[:, :, np.newaxis])
 
         shadow_mask = (~perp_mask) & (~parallel_mask) & elevation_mask
         return shadow_mask
 
     @staticmethod
     @jit(nopython=True, parallel=True, fastmath=True)
-    def _calculate_tower_shadow_batch_numba(
-        lines_3d, sun_vectors_batch, tower_diameters, tower_heights
-    ):
+    def _calculate_tower_shadow_batch_numba(lines_3d, sun_vectors_batch, tower_diameters, tower_heights):
         """Calculate tower shadows using Numba optimization."""
         n_sources, n_receivers, _ = lines_3d.shape
         n_times = sun_vectors_batch.shape[1]
@@ -286,9 +251,7 @@ class ShadowModel:
                     tower_to_intersect_z = t_val * sun_vector[2] - line[2]
 
                     local_y_squared = (
-                        tower_to_intersect_x * tower_to_intersect_x
-                        + tower_to_intersect_y * tower_to_intersect_y
-                    )
+                        tower_to_intersect_x * tower_to_intersect_x + tower_to_intersect_y * tower_to_intersect_y)
 
                     if (
                         local_y_squared <= tower_radii_squared[k]
@@ -300,17 +263,7 @@ class ShadowModel:
         return result
 
     def shadow_tracing(
-        self,
-        rec_x,
-        rec_y,
-        rec_z,
-        wind_dir,
-        sun_vectors,
-        mode: str = "both",
-        time_batch_size: int = 1000,
-        receptor_batch_size: int = 5000,
-        turbine_batch_size: int = 10,
-    ):
+            self, rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode: str = "both", time_batch_size: int = 1000, receptor_batch_size: int = 5000, turbine_batch_size: int = 10):
         """
         Calculate shadow presence with efficient multi-dimensional batching.
 
@@ -559,9 +512,12 @@ class ShadowModel:
             }
 
             if mode == "combined":
+                combined_shadow = rotor_shadow | tower_shadow
                 data_vars["Combined shadow"] = (
-                    ("wt", "rec", "time"),
-                    rotor_shadow | tower_shadow,
+                    ("wt", "y", "x", "time"),
+                    combined_shadow.reshape(
+                        (n_turbines,) + X.shape + (combined_shadow.shape[2],)
+                    ),
                 )
             else:
                 if mode in ["rotor", "both"]:
@@ -614,7 +570,6 @@ class ShadowModel:
 
 
 if __name__ == "__main__":
-    import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
 
     from py_wake.examples.data import example_data_path
@@ -629,25 +584,11 @@ if __name__ == "__main__":
     wd, ws, ws_std = [d[k][: 6 * 24 * n_days] for k in ["wd", "ws", "ws_std"]]
     ti = np.minimum(ws_std / ws, 0.5)
     time_stamp = pd.date_range(
-        "2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz="Europe/Copenhagen"
-    )
+        "2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz="Europe/Copenhagen")
     ws = np.ones(len(time_stamp)) * 10
     wd = np.random.uniform(0, 0, len(time_stamp))
-    wt = WindTurbine(
-        name="test",
-        diameter=100,
-        hub_height=200,
-        powerCtFunction=CubePowerSimpleCt(
-            ws_cutin=3,
-            ws_cutout=25,
-            ws_rated=12,
-            power_rated=2000,
-            power_unit="kW",
-            ct=8 / 9,
-            additional_models=[],
-        ),
-        tower_diameter=np.array([100]),
-    )
+    wt = WindTurbine(name="test", diameter=100, hub_height=200, powerCtFunction=CubePowerSimpleCt(ws_cutin=3, ws_cutout=25,
+                     ws_rated=12, power_rated=2000, power_unit="kW", ct=8 / 9, additional_models=[],), tower_diameter=np.array([100]))
 
     x, y = [12, 11.99, 11.985], [55, 55.01, 54.99]
     f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064,
@@ -659,11 +600,8 @@ if __name__ == "__main__":
     wds = np.linspace(0, 360, len(f), endpoint=False)
     ti = 0.1
 
-    site = XRSite(
-        ds=xr.Dataset(
-            data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}
-        )
-    )
+    site = XRSite(ds=xr.Dataset(
+        data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}))
 
     wf_model = Bastankhah_PorteAgel_2014(site, wt, k=0.0324555)
     sim_res_time = wf_model(
@@ -680,16 +618,11 @@ if __name__ == "__main__":
     rec_crs = "EPSG:4326"
     mode = "combined"
 
-    res = sm.run(
-        grid=XYGrid(
-            x=np.linspace(11.99, 12.01, 100), y=np.linspace(54.99, 55.01, 100), h=0
-        ),
-        rec_crs=rec_crs,
-        mode=mode,
-    )
+    res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 100), y=np.linspace(
+        54.99, 55.01, 100), h=0), rec_crs=rec_crs, mode=mode)
 
-    anim = res.sel().animate()
-    plt.show()
+    # anim = res.sel().animate()
+    # plt.show()
 
     res.plot(cmap="jet", norm=LogNorm())
     start = pd.Timestamp("2024-02-03 12:20:00", tz="Europe/Copenhagen")
@@ -698,6 +631,4 @@ if __name__ == "__main__":
     rec_x, rec_y = [12.015, 12.0], [54.995, 55.005]
     res = sm.run(grid=Points(x=rec_x, y=rec_y, h=[0, 0]), mode=mode)
     res.calendar()
-    # res.sel(time=slice('2024-01-01', '2024-01-02')).plot()
-    # # res.sel(wt=0).calendar()
-    # print(res)
+    res.sel(time=slice('2024-01-01', '2024-01-02')).plot()

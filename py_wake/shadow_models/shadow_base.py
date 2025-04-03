@@ -956,11 +956,7 @@ class ShadowResult(ShadowBase):
                 crossing_data = []
 
                 for idx in indices:
-                    if (
-                        idx + 1 >= len(times)
-                        or not valid_time_mask[idx]
-                        or not valid_time_mask[idx + 1]
-                    ):
+                    if (idx + 1 >= len(times) or not valid_time_mask[idx] or not valid_time_mask[idx + 1]):
                         continue
 
                     t1, t2 = pd.to_datetime(
@@ -971,16 +967,10 @@ class ShadowResult(ShadowBase):
 
                     t_frac = -a1 / (a2 - a1)
                     t_cross = pd.Timestamp.fromtimestamp(
-                        t1.timestamp() + t_frac * (t2.timestamp() - t1.timestamp()),
-                        tz=t1.tzinfo,
-                    )
+                        t1.timestamp() + t_frac * (t2.timestamp() - t1.timestamp()), tz=t1.tzinfo,)
 
                     cross_minutes = (
-                        t_cross.hour * 60
-                        + t_cross.minute
-                        + t_cross.second / 60
-                        - minute_offset
-                    )
+                        t_cross.hour * 60 + t_cross.minute + t_cross.second / 60 - minute_offset)
                     if 0 <= cross_minutes < minutes_per_day:
                         crossing_data.append((t_cross.date(), cross_minutes))
 
@@ -993,12 +983,7 @@ class ShadowResult(ShadowBase):
                     while i < len(x_dates):
                         seg_x, seg_y = [x_dates[i]], [y_minutes[i]]
                         j = i + 1
-                        while (
-                            j < len(x_dates)
-                            and abs(y_minutes[j] - y_minutes[j - 1])
-                            < max(minutes_per_day / 3, 240)
-                            and (x_dates[j] - x_dates[j - 1]) < 1.5
-                        ):
+                        while (j < len(x_dates) and abs(y_minutes[j] - y_minutes[j - 1]) < max(minutes_per_day / 3, 240) and (x_dates[j] - x_dates[j - 1]) < 1.5):
                             seg_x.append(x_dates[j])
                             seg_y.append(y_minutes[j])
                             j += 1
@@ -1007,15 +992,8 @@ class ShadowResult(ShadowBase):
 
                     for seg_x, seg_y in segments:
                         if len(seg_x) > 1:
-                            ax.plot(
-                                seg_x,
-                                seg_y,
-                                color="black",
-                                linestyle=line_style,
-                                linewidth=1,
-                                alpha=0.7,
-                                zorder=10,
-                            )
+                            ax.plot(seg_x, seg_y, color="black", linestyle=line_style,
+                                    linewidth=1, alpha=0.7, zorder=10)
 
             date_range = (
                 pd.to_datetime(unique_dates[-1]) -

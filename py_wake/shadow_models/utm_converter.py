@@ -228,35 +228,18 @@ class CoordinateConverter:
         a6 = a5 * a
 
         m = self.R * (
-            self.M1 * lat_rad
-            - self.M2 * np.sin(2 * lat_rad)
-            + self.M3 * np.sin(4 * lat_rad)
-            - self.M4 * np.sin(6 * lat_rad)
+            self.M1 * lat_rad - self.M2 *
+            np.sin(2 * lat_rad) + self.M3 * np.sin(4 * lat_rad) -
+            self.M4 * np.sin(6 * lat_rad)
         )
 
         e = (
-            self.K0
-            * n_val
-            * (
-                a
-                + a3 / 6 * (1 - tan_lat2 + c)
-                + a5 / 120 * (5 - 18 * tan_lat2 + tan_lat4 +
-                              72 * c - 58 * self.E_P2)
-            )
-            + 500000
+            self.K0 * n_val * (a + a3 / 6 * (1 - tan_lat2 + c) + a5 / 120 *
+                               (5 - 18 * tan_lat2 + tan_lat4 + 72 * c - 58 * self.E_P2)) + 500000
         )
 
-        n = self.K0 * (
-            m
-            + n_val
-            * tan_lat
-            * (
-                a2 / 2
-                + a4 / 24 * (5 - tan_lat2 + 9 * c + 4 * c**2)
-                + a6 / 720 * (61 - 58 * tan_lat2 + tan_lat4 +
-                              600 * c - 330 * self.E_P2)
-            )
-        )
+        n = self.K0 * (m + n_val * tan_lat * (a2 / 2 + a4 / 24 * (5 - tan_lat2 + 9 * c + 4 *
+                       c**2) + a6 / 720 * (61 - 58 * tan_lat2 + tan_lat4 + 600 * c - 330 * self.E_P2)))
 
         if not is_n:
             n += 10000000
@@ -288,13 +271,8 @@ class CoordinateConverter:
         m = y / self.K0
         mu = m / (self.R * self.M1)
 
-        p_rad = (
-            mu
-            + self.P2 * np.sin(2 * mu)
-            + self.P3 * np.sin(4 * mu)
-            + self.P4 * np.sin(6 * mu)
-            + self.P5 * np.sin(8 * mu)
-        )
+        p_rad = (mu + self.P2 * np.sin(2 * mu) + self.P3 * np.sin(4 *
+                 mu) + self.P4 * np.sin(6 * mu) + self.P5 * np.sin(8 * mu))
 
         p_sin = np.sin(p_rad)
         p_sin2 = p_sin * p_sin
@@ -321,21 +299,11 @@ class CoordinateConverter:
         d5 = d4 * d
         d6 = d5 * d
 
-        lat = p_rad - (p_tan / r) * (
-            d2 / 2
-            - d4 / 24 * (5 + 3 * p_tan2 + 10 * c - 4 * c2 - 9 * self.E_P2)
-            + d6
-            / 720
-            * (61 + 90 * p_tan2 + 298 * c + 45 * p_tan4 - 252 * self.E_P2 - 3 * c2)
-        )
+        lat = p_rad - (p_tan / r) * (d2 / 2 - d4 / 24 * (5 + 3 * p_tan2 + 10 * c - 4 * c2 - 9 * self.E_P2) +
+                                     d6 / 720 * (61 + 90 * p_tan2 + 298 * c + 45 * p_tan4 - 252 * self.E_P2 - 3 * c2))
 
-        lon = (
-            d
-            - d3 / 6 * (1 + 2 * p_tan2 + c)
-            + d5
-            / 120
-            * (5 - 2 * c + 28 * p_tan2 - 3 * c2 + 8 * self.E_P2 + 24 * p_tan4)
-        ) / p_cos
+        lon = (d - d3 / 6 * (1 + 2 * p_tan2 + c) + d5 / 120 * (5 - 2 *
+               c + 28 * p_tan2 - 3 * c2 + 8 * self.E_P2 + 24 * p_tan4)) / p_cos
 
         clon = self.zone_to_lon(zone)
         lon = self._norm_angle(lon + np.radians(clon))

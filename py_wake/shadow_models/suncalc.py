@@ -90,11 +90,8 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
     refraction_rad = refraction_arcmin * (rad / 60.0)
     alt_corrected = alt + refraction_rad
 
-    az = (
-        np.arctan2(np.sin(H), np.cos(H) * np.sin(phi) -
-                   np.tan(dec) * np.cos(phi))
-        + np.pi
-    )
+    az = (np.arctan2(np.sin(H), np.cos(H) *
+          np.sin(phi) - np.tan(dec) * np.cos(phi)) + np.pi)
 
     x = np.cos(alt_corrected) * np.sin(az)
     y = np.cos(alt_corrected) * np.cos(az)
