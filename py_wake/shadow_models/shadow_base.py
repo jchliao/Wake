@@ -338,7 +338,7 @@ class ShadowMap(ShadowBase):
 
         fig, ax = plt.subplots(figsize=figsize)
 
-        cmap_obj = plt.cm.get_cmap(cmap)
+        cmap_obj = plt.get_cmap(cmap)
         if norm is None:
             norm = BoundaryNorm(levels, cmap_obj.N)
 
@@ -391,6 +391,7 @@ class ShadowMap(ShadowBase):
         ax=None,
         step=1,
         interval=100,
+        show=False,
         save_path=None,
         custom_colors=None,
         title="Shadow Animation",
@@ -409,6 +410,8 @@ class ShadowMap(ShadowBase):
             Step size for time series sampling. Higher values reduce frame count.
         interval : int, default 100
             Interval between animation frames in milliseconds.
+        show : bool
+            Whether to display the plot
         save_path : str, optional
             Path to save the animation. File extension determines format (.mp4, .gif, etc.).
         custom_colors : list of RGBA tuples, optional
@@ -607,6 +610,8 @@ class ShadowMap(ShadowBase):
                 print(f"Animation saved to {save_path}")
             except Exception as e:
                 print(f"Error saving animation: {e}")
+        if show:
+            plt.show()
 
         return anim
 
@@ -684,7 +689,6 @@ class ShadowResult(ShadowBase):
             marker="2",
             color="red",
             s=marker_size * 1.5,
-            edgecolor="black",
             label="Wind Turbines",
         )
 
@@ -724,9 +728,10 @@ class ShadowResult(ShadowBase):
                 )
 
             if not np.isnan([turbine_x, turbine_y]).any():
-                for i, (x, y, wt_id) in enumerate(
-                    zip(turbine_x, turbine_y, turbine_ids)
-                ):
+                turbine_x = np.atleast_1d(turbine_x)
+                turbine_y = np.atleast_1d(turbine_y)
+
+                for i, (x, y, wt_id) in enumerate(zip(turbine_x, turbine_y, turbine_ids)):
                     ax.annotate(
                         f"wt{wt_id}",
                         xy=(x, y),
@@ -756,6 +761,7 @@ class ShadowResult(ShadowBase):
         hour_range=None,
         figsize=None,
         title="Shadow Calendar",
+        show=True,
         save_path=None,
         receptor_labels=None,
         turbine_labels=None,
@@ -771,6 +777,8 @@ class ShadowResult(ShadowBase):
             Figure dimensions in inches
         title : str, default "Shadow Calendar"
             Title for the overall figure
+        show : bool
+            Whether to display the plot
         save_path : str or None
             If provided, saves the figure to this path
         receptor_labels : list of str or None
@@ -1073,5 +1081,8 @@ class ShadowResult(ShadowBase):
 
         if save_path:
             plt.savefig(save_path, bbox_inches="tight", dpi=300)
-        plt.show()
+
+        if show:
+            plt.show()
+
         return fig, axes

@@ -55,6 +55,22 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
     lat_array = np.asarray([lat], dtype=float).flatten()
     lng_array = np.asarray([lng], dtype=float).flatten()
 
+    if lat_array.shape != lng_array.shape:
+        raise ValueError(f"Latitude and Longitude inputs must have the same number of elements. "
+                         f"Got shapes: {lat_array.shape} and {lng_array.shape}")
+
+    lat_in_range = (lat_array >= -90) & (lat_array <= 90)
+    if not np.all(lat_in_range):
+        invalid_lats = lat_array[~lat_in_range]  # ~ is logical NOT
+        raise ValueError(
+            f"Invalid latitude(s) found outside [-90, 90]: {invalid_lats}")
+
+    lng_in_range = (lng_array >= -180) & (lng_array <= 180)
+    if not np.all(lng_in_range):
+        invalid_lngs = lng_array[~lng_in_range]
+        raise ValueError(
+            f"Invalid longitude(s) found outside [-180, 180]: {invalid_lngs}")
+
     days = days[:, np.newaxis]  # Shape (n_dates, 1)
     lat_array = lat_array[np.newaxis, :]  # Shape (1, n_locations)
     lng_array = lng_array[np.newaxis, :]  # Shape (1, n_locations)
@@ -103,21 +119,25 @@ def solar_position(dates, lat, lng, temperature=10.0, pressure=101.0):
     return sun_vectors, celestial_coord
 
 
-if __name__ == "__main__":
-    import matplotlib.pyplot as plt
+def main():
+    if __name__ == "__main__":
+        import matplotlib.pyplot as plt
 
-    time_series = pd.date_range(
-        "2024-01-01 12:00:00", "2024-01-01 12:30:00", freq="min", tz="Europe/Copenhagen"
-    )
-    solar_vector, celestial_coord = solar_position(time_series, [55], [12])
+        time_series = pd.date_range(
+            "2024-01-01 12:00:00", "2024-01-01 12:30:00", freq="min", tz="Europe/Copenhagen"
+        )
+        solar_vector, celestial_coord = solar_position(time_series, [55], [12])
 
-    celestial_coord *= 180 / np.pi
+        celestial_coord *= 180 / np.pi
 
-    fig, axes = plt.subplots(2, 1, figsize=(8, 12))
-    axes[0].scatter(time_series, solar_vector.T[0], label="x")
-    axes[0].scatter(time_series, solar_vector.T[1], label="y")
-    axes[0].scatter(time_series, solar_vector.T[2], label="z")
-    axes[1].scatter(time_series, celestial_coord.T[0] % 180, label="az")
-    axes[1].scatter(time_series, celestial_coord.T[1], label="alt")
-    plt.legend()
-    plt.show()
+        fig, axes = plt.subplots(2, 1, figsize=(8, 12))
+        axes[0].scatter(time_series, solar_vector.T[0], label="x")
+        axes[0].scatter(time_series, solar_vector.T[1], label="y")
+        axes[0].scatter(time_series, solar_vector.T[2], label="z")
+        axes[1].scatter(time_series, celestial_coord.T[0] % 180, label="az")
+        axes[1].scatter(time_series, celestial_coord.T[1], label="alt")
+        plt.legend()
+        plt.show()
+
+
+main()

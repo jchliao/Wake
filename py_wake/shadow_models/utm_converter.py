@@ -53,7 +53,7 @@ class CoordinateConverter:
             raise ValueError(
                 "latitude out of range (must be between 80 deg S and 84 deg N)"
             )
-        if np.any((lon < -180) | (lon > 180)):
+        if np.any((lon < -180) | (lon >= 180)):
             raise ValueError(
                 "longitude out of range (must be between 180 deg W and 180 deg E)"
             )
@@ -98,12 +98,11 @@ class CoordinateConverter:
 
     @staticmethod
     def get_zone_num(lat, lon):
-        if hasattr(lat, "__len__") and len(lat) > 1:
-            mlat = np.mean(lat)
-            mlon = np.mean(lon)
-        else:
-            mlat = lat
-            mlon = lon
+        lat_array = np.atleast_1d(lat)
+        lon_array = np.atleast_1d(lon)
+
+        mlat = float(np.mean(lat_array))
+        mlon = float(np.mean(lon_array))
 
         # Special case for Norway
         if 56 <= mlat < 64 and 3 <= mlon < 12:
@@ -120,7 +119,7 @@ class CoordinateConverter:
             elif 33 <= mlon < 42:
                 return 37
 
-        return ((mlon + 180) / 6).astype(int) + 1
+        return int((mlon + 180) / 6) + 1
 
     @staticmethod
     def get_zone_letter(lat):

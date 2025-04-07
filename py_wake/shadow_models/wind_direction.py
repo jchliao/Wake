@@ -164,97 +164,101 @@ class WindDirection:
         return direction_func(self.time_series)
 
 
-if __name__ == "__main__":
-    import matplotlib.pyplot as plt
-    import numpy as np
-    from matplotlib.dates import DateFormatter
+def main():
+    if __name__ == "__main__":
+        import matplotlib.pyplot as plt
+        import numpy as np
+        from matplotlib.dates import DateFormatter
+        from py_wake.shadow_models.suncalc import solar_position
 
-    # Setup data
-    f = [0, 0.039, 0.052, 0.07, 0, 0, 0, 0.118, 0.152, 0.147, 0.1, 0]
-    wd = np.linspace(0, 360, len(f), endpoint=False)
+        # Setup data
+        f = [0, 0.039, 0.052, 0.07, 0, 0, 0, 0.118, 0.152, 0.147, 0.1, 0]
+        wd = np.linspace(0, 360, len(f), endpoint=False)
 
-    dates = pd.date_range(start="2024-01-01", end="2024-01-02", freq="min")
-    time_series = pd.Series(dates)
-    wind_dir = WindDirection(time_series)
+        dates = pd.date_range(start="2024-01-01", end="2024-01-02", freq="min")
+        time_series = pd.Series(dates)
+        wind_dir = WindDirection(time_series)
 
-    # Set style
-    date_formatter = DateFormatter("%H:%M")
+        # Set style
+        date_formatter = DateFormatter("%H:%M")
 
-    fig = plt.figure(figsize=(12, 15))
-    gs = fig.add_gridspec(5, 2, width_ratios=[3, 1])  # Increased rows to 5
-    ax1 = fig.add_subplot(gs[0, 0])
-    ax2 = fig.add_subplot(gs[1, 0])
-    ax3 = fig.add_subplot(gs[2, 0])
-    ax4 = fig.add_subplot(gs[3, 0])  # Random direction
-    ax5 = fig.add_subplot(gs[4, 0])  # Worst case direction
-    ax_rose = fig.add_subplot(gs[1, 1], projection="polar")
+        fig = plt.figure(figsize=(12, 15))
+        gs = fig.add_gridspec(5, 2, width_ratios=[3, 1])  # Increased rows to 5
+        ax1 = fig.add_subplot(gs[0, 0])
+        ax2 = fig.add_subplot(gs[1, 0])
+        ax3 = fig.add_subplot(gs[2, 0])
+        ax4 = fig.add_subplot(gs[3, 0])  # Random direction
+        ax5 = fig.add_subplot(gs[4, 0])  # Worst case direction
+        ax_rose = fig.add_subplot(gs[1, 1], projection="polar")
 
-    # Plot 1: Uniform Direction
-    uniform_angles = wind_dir.uniform_direction(150, return_angle=True)
-    ax1.scatter(dates, uniform_angles, alpha=0.5, s=1, c="navy")
-    ax1.set_ylabel("Wind Direction (degrees)")
-    ax1.set_title("Uniform Wind Direction")
-    ax1.set_ylim(-5, 365)
-    ax1.xaxis.set_major_formatter(date_formatter)
+        # Plot 1: Uniform Direction
+        uniform_angles = wind_dir.uniform_direction(150, return_angle=True)
+        ax1.scatter(dates, uniform_angles, alpha=0.5, s=1, c="navy")
+        ax1.set_ylabel("Wind Direction (degrees)")
+        ax1.set_title("Uniform Wind Direction")
+        ax1.set_ylim(-5, 365)
+        ax1.xaxis.set_major_formatter(date_formatter)
 
-    # Plot 2: Probabilistic Direction
-    wind_angles = wind_dir.probabilistic_direction(wd, f, return_angle=True)
-    ax2.scatter(dates, wind_angles, alpha=0.5, s=1, c="darkgreen")
-    ax2.set_ylabel("Wind Direction (degrees)")
-    ax2.set_title("Probabilistic Wind Direction")
-    ax2.set_ylim(-5, 365)
-    ax2.xaxis.set_major_formatter(date_formatter)
+        # Plot 2: Probabilistic Direction
+        wind_angles = wind_dir.probabilistic_direction(
+            wd, f, return_angle=True)
+        ax2.scatter(dates, wind_angles, alpha=0.5, s=1, c="darkgreen")
+        ax2.set_ylabel("Wind Direction (degrees)")
+        ax2.set_title("Probabilistic Wind Direction")
+        ax2.set_ylim(-5, 365)
+        ax2.xaxis.set_major_formatter(date_formatter)
 
-    # Wind rose plot
-    wd_rad = np.radians(wd)
-    ax_rose.bar(
-        wd_rad, f, width=np.radians(np.diff(wd)[0]), alpha=0.6, color="darkgreen"
-    )
-    ax_rose.set_theta_direction(-1)  # clockwise
-    ax_rose.set_theta_zero_location("N")
-    ax_rose.set_title("Wind Rose")
+        # Wind rose plot
+        wd_rad = np.radians(wd)
+        ax_rose.bar(
+            wd_rad, f, width=np.radians(np.diff(wd)[0]), alpha=0.6, color="darkgreen"
+        )
+        ax_rose.set_theta_direction(-1)  # clockwise
+        ax_rose.set_theta_zero_location("N")
+        ax_rose.set_title("Wind Rose")
 
-    # Plot 3: Time-based Direction
-    def time_based_direction(times):
-        hours = times.dt.hour
-        angles = hours * 15  # 15 degrees per hour
-        rad_angles = np.radians(angles)
-        # return np.column_stack((np.cos(rad_angles), np.sin(rad_angles)))
-        return (np.degrees(rad_angles) + 360) % 360
+        # Plot 3: Time-based Direction
+        def time_based_direction(times):
+            hours = times.dt.hour
+            angles = hours * 15  # 15 degrees per hour
+            rad_angles = np.radians(angles)
+            # return np.column_stack((np.cos(rad_angles), np.sin(rad_angles)))
+            return (np.degrees(rad_angles) + 360) % 360
 
-    custom_angles = wind_dir.custom_direction(time_based_direction)
-    ax3.scatter(dates, custom_angles, alpha=0.5, s=1, c="darkred")
-    ax3.set_xlabel("Time")
-    ax3.set_ylabel("Wind Direction (degrees)")
-    ax3.set_title("Time-based Wind Direction")
-    ax3.set_ylim(-5, 365)
-    ax3.xaxis.set_major_formatter(date_formatter)
+        custom_angles = wind_dir.custom_direction(time_based_direction)
+        ax3.scatter(dates, custom_angles, alpha=0.5, s=1, c="darkred")
+        ax3.set_xlabel("Time")
+        ax3.set_ylabel("Wind Direction (degrees)")
+        ax3.set_title("Time-based Wind Direction")
+        ax3.set_ylim(-5, 365)
+        ax3.xaxis.set_major_formatter(date_formatter)
 
-    # Plot 4: Random Direction
-    random_angles = wind_dir.random_direction(seed=42, return_angle=True)
-    ax4.scatter(dates, random_angles, alpha=0.5, s=1, c="purple")
-    ax4.set_ylabel("Wind Direction (degrees)")
-    ax4.set_title("Random Wind Direction")
-    ax4.set_ylim(-5, 365)
-    ax4.xaxis.set_major_formatter(date_formatter)
+        # Plot 4: Random Direction
+        random_angles = wind_dir.random_direction(seed=42, return_angle=True)
+        ax4.scatter(dates, random_angles, alpha=0.5, s=1, c="purple")
+        ax4.set_ylabel("Wind Direction (degrees)")
+        ax4.set_title("Random Wind Direction")
+        ax4.set_ylim(-5, 365)
+        ax4.xaxis.set_major_formatter(date_formatter)
 
-    # Plot 5: Worst Case Direction
-    # Create example sun vectors (simplified for demonstration)
-    time_angles = np.linspace(0, 360, len(dates))
-    from py_wake.shadow_models.suncalc import solar_position
+        # Plot 5: Worst Case Direction
+        # Create example sun vectors (simplified for demonstration)
 
-    sun_vectors, celestial_coord = solar_position(dates, [55], [12])
+        sun_vectors, celestial_coord = solar_position(dates, [55], [12])
 
-    worst_case_angles = wind_dir.worst_case_direction(
-        sun_vectors.squeeze(), return_angle=True
-    )
-    ax5.scatter(dates, worst_case_angles, alpha=0.5, s=1, c="orange")
-    ax5.set_xlabel("Time")
-    ax5.set_ylabel("Wind Direction (degrees)")
-    ax5.set_title("Worst Case Wind Direction")
-    ax5.set_ylim(-5, 365)
-    ax5.xaxis.set_major_formatter(date_formatter)
+        worst_case_angles = wind_dir.worst_case_direction(
+            sun_vectors.squeeze(), return_angle=True
+        )
+        ax5.scatter(dates, worst_case_angles, alpha=0.5, s=1, c="orange")
+        ax5.set_xlabel("Time")
+        ax5.set_ylabel("Wind Direction (degrees)")
+        ax5.set_title("Worst Case Wind Direction")
+        ax5.set_ylim(-5, 365)
+        ax5.xaxis.set_major_formatter(date_formatter)
 
-    # Adjust layout and display
-    plt.tight_layout()
-    plt.show()
+        # Adjust layout and display
+        plt.tight_layout()
+        plt.show()
+
+
+main()
