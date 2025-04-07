@@ -52,20 +52,20 @@ def test_solar_position_edge_cases():
     sun_vectors_west, solar_elevation_west = solar_position(times, 0.0, -180.0)
 
     np.testing.assert_allclose(
-        [[[0.00870134, -0.91717109,  0.39839864]]], sun_vectors_north, rtol=1e-6)
+        [[[0.00870134, -0.91717109, 0.39839864]]], sun_vectors_north, rtol=1e-6)
     np.testing.assert_allclose(
         [[[3.13210578, 0.40977028]]], solar_elevation_north, rtol=1e-6)
     np.testing.assert_allclose(
-        [[[0.00873447,  0.92066241, -0.39026201]]], sun_vectors_south, rtol=1e-6)
+        [[[0.00873447, 0.92066241, -0.39026201]]], sun_vectors_south, rtol=1e-6)
     np.testing.assert_allclose(
         [[[0.00948687, -0.40091615]]], solar_elevation_south, rtol=1e-6)
 
     np.testing.assert_allclose(
-        [[[-0.00886779,  0.4052723, -0.91415301]]], sun_vectors_east, rtol=1e-6)
+        [[[-0.00886779, 0.4052723, -0.91415301]]], sun_vectors_east, rtol=1e-6)
     np.testing.assert_allclose(
         [[[6.26130773, -1.15341355]]], solar_elevation_east, rtol=1e-6)
     np.testing.assert_allclose(
-        [[[-0.00886779,  0.4052723, -0.91415301]]], sun_vectors_west, rtol=1e-6)
+        [[[-0.00886779, 0.4052723, -0.91415301]]], sun_vectors_west, rtol=1e-6)
     np.testing.assert_allclose(
         [[[6.26130773, -1.15341355]]], solar_elevation_west, rtol=1e-6)
 

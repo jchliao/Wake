@@ -19,7 +19,7 @@ def sample_shadow_map_dataset():
         turbine_diameter=90,
         tower_diameter=5,
         time=time,
-        wind_direction=[0]*25,
+        wind_direction=[0] * 25,
     )
 
     grid = XYGrid(x=np.linspace(11.99, 12.01, 3),
@@ -41,7 +41,7 @@ def sample_shadow_result_dataset():
         turbine_diameter=90,
         tower_diameter=5,
         time=time,
-        wind_direction=[0]*25,
+        wind_direction=[0] * 25,
     )
 
     grid = Points(x=[12.0, 12.01], y=[55.1, 55.0], h=[0, 0])

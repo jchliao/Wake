@@ -149,7 +149,7 @@ def test_batch_processing():
     # Create large grid to test batching
     rec_x = np.linspace(11.9, 12.2, 10)
     rec_y = np.linspace(54.9, 55.2, 10)
-    grid = Points(x=rec_x, y=rec_y, h=[0]*10)
+    grid = Points(x=rec_x, y=rec_y, h=[0] * 10)
 
     result = sm.run(grid=grid, mode="both")
     assert result.dataset.sizes["wt"] == 2
@@ -162,8 +162,8 @@ def test_memory_warning():
     time = pd.date_range("2024-01-01", "2024-03-02",
                          freq="1min", tz="UTC")  # Many timesteps
     sm = ShadowModel(
-        src_x=np.array([12.0]*10),  # Many turbines
-        src_y=np.array([55.0]*10),
+        src_x=np.array([12.0] * 10),  # Many turbines
+        src_y=np.array([55.0] * 10),
         src_h=100,
         turbine_diameter=90,
         tower_diameter=5,
@@ -174,10 +174,10 @@ def test_memory_warning():
     # Create large grid
     rec_x = np.linspace(11.9, 12.2, 100)
     rec_y = np.linspace(54.9, 55.2, 100)
-    grid = Points(x=rec_x, y=rec_y, h=[0]*100)
+    grid = Points(x=rec_x, y=rec_y, h=[0] * 100)
 
     with pytest.warns(RuntimeWarning, match="Large shadow arrays detected"):
-        sm.result_size_check(len(time), 10, len(rec_x)*len(rec_y), "both")
+        sm.result_size_check(len(time), 10, len(rec_x) * len(rec_y), "both")
 
 
 def test_elevation_function():
