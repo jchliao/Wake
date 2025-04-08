@@ -545,8 +545,8 @@ class ShadowMap(ShadowBase):
         ax.set(
             xlim=(x.min(), x.max()),
             ylim=(y.min(), y.max()),
-            xlabel="X",
-            ylabel="Y",
+            xlabel="Longitude",
+            ylabel="Latitude",
             title=title,
         )
         ax.grid(alpha=0.3)
@@ -625,7 +625,7 @@ class ShadowResult(ShadowBase):
         title="Shadow at Receptors",
         show=True,
         save_path=None,
-        colormap="viridis",
+        cmap="jet",
         marker_size=100,
         annotate=True,
         aspect="equal",
@@ -677,7 +677,7 @@ class ShadowResult(ShadowBase):
             receptor_x,
             receptor_y,
             c=shadow_hours,
-            cmap=colormap,
+            cmap=cmap,
             s=marker_size,
             edgecolor="black",
             label="Receptors",
@@ -697,7 +697,8 @@ class ShadowResult(ShadowBase):
         x_range = x_max - x_min
         y_range = y_max - y_min
 
-        ax.set(title=title, xlabel="X", ylabel="Y", aspect=aspect)
+        ax.set(title=title, xlabel="Longitude",
+               ylabel="Latitude", aspect=aspect)
 
         if annotate:
             for i, (x, y, hours, rec_id) in enumerate(

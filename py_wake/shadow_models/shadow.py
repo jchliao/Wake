@@ -4,6 +4,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import xarray as xr
+from numba import jit, prange
 from tqdm import tqdm
 
 from py_wake.flow_map import Grid, HorizontalGrid, Points
@@ -11,28 +12,28 @@ from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 from py_wake.shadow_models.suncalc import solar_position
 from py_wake.shadow_models.utm_converter import CoordinateConverter
 
-try:
-    from numba import jit, prange
+# try:
+#     from numba import jit, prange
 
-    is_numba_available = True
-except Exception as e:
-    warnings.warn(
-        f"Numba not available ({e.__class__.__name__}). Using slower NumPy implementations.",
-        RuntimeWarning,
-    )
-    is_numba_available = False
+#     is_numba_available = True
+# except Exception as e:
+#     warnings.warn(
+#         f"Numba not available ({e.__class__.__name__}). Using slower NumPy implementations.",
+#         RuntimeWarning,
+#     )
+#     is_numba_available = False
 
-    def jit(*args, **kwargs):
-        if len(args) == 1 and callable(args[0]):
-            return args[0]
+#     def jit(*args, **kwargs):
+#         if len(args) == 1 and callable(args[0]):
+#             return args[0]
 
-        def decorator(func):
-            return func
+#         def decorator(func):
+#             return func
 
-        return decorator
+#         return decorator
 
-    def prange(*args):
-        return range(*args)
+#     def prange(*args):
+#         return range(*args)
 
 
 class ShadowModel:
@@ -123,24 +124,24 @@ class ShadowModel:
             )
 
         self.n_src = len(src_x)
-        self.use_numba = is_numba_available
+        # self.use_numba = is_numba_available
 
-    @staticmethod
-    # (i:n_sources, j:n_receivers, k:n_times, l:n_dim)
-    def _calculate_rotor_shadow_batch_numpy(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
-        denom = np.einsum("kl, ikl -> ik", batch_wind_dir, batch_sun_vectors)
-        epsilon = 1e-8
-        denom = np.where(denom == 0, epsilon, denom)
-        si = (-np.einsum("ijl, kl -> ijk", lines_3d,
-              batch_wind_dir) / denom[:, np.newaxis, :])
-        Psi_minus_center = (lines_3d[:, :, np.newaxis, :] + si[...,
-                            np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :])
-        squared_distances = np.sum(Psi_minus_center**2, axis=-1)
-        radius_squared = (src_D[:, np.newaxis, np.newaxis] / 2) ** 2
-        mask = squared_distances <= radius_squared
-        sun_above_horizon = batch_sun_vectors[..., 2] > 0
-        mask &= sun_above_horizon[:, np.newaxis, :]
-        return mask
+    # @staticmethod
+    # # (i:n_sources, j:n_receivers, k:n_times, l:n_dim)
+    # def _calculate_rotor_shadow_batch_numpy(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
+    #     denom = np.einsum("kl, ikl -> ik", batch_wind_dir, batch_sun_vectors)
+    #     epsilon = 1e-8
+    #     denom = np.where(denom == 0, epsilon, denom)
+    #     si = (-np.einsum("ijl, kl -> ijk", lines_3d,
+    #           batch_wind_dir) / denom[:, np.newaxis, :])
+    #     Psi_minus_center = (lines_3d[:, :, np.newaxis, :] + si[...,
+    #                         np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :])
+    #     squared_distances = np.sum(Psi_minus_center**2, axis=-1)
+    #     radius_squared = (src_D[:, np.newaxis, np.newaxis] / 2) ** 2
+    #     mask = squared_distances <= radius_squared
+    #     sun_above_horizon = batch_sun_vectors[..., 2] > 0
+    #     mask &= sun_above_horizon[:, np.newaxis, :]
+    #     return mask
 
     @staticmethod
     @jit(nopython=True, parallel=True, fastmath=True)
@@ -184,36 +185,36 @@ class ShadowModel:
 
         return result
 
-    @staticmethod
-    def _calculate_tower_shadow_batch_numpy(lines_3d, sun_vectors_batch, tower_diameter, tower_height):
-        sun_perp = np.stack([-sun_vectors_batch[..., 1], sun_vectors_batch[..., 0],
-                            np.zeros_like(sun_vectors_batch[..., 0]),], axis=-1,)
-        sun_perp_norm = np.linalg.norm(
-            sun_perp[..., :2], axis=-1, keepdims=True)
-        sun_perp = np.divide(sun_perp, sun_perp_norm, out=np.zeros_like(
-            sun_perp), where=sun_perp_norm != 0,)
+    # @staticmethod
+    # def _calculate_tower_shadow_batch_numpy(lines_3d, sun_vectors_batch, tower_diameter, tower_height):
+    #     sun_perp = np.stack([-sun_vectors_batch[..., 1], sun_vectors_batch[..., 0],
+    #                         np.zeros_like(sun_vectors_batch[..., 0]),], axis=-1,)
+    #     sun_perp_norm = np.linalg.norm(
+    #         sun_perp[..., :2], axis=-1, keepdims=True)
+    #     sun_perp = np.divide(sun_perp, sun_perp_norm, out=np.zeros_like(
+    #         sun_perp), where=sun_perp_norm != 0,)
 
-        sun_xy_norm = np.linalg.norm(sun_vectors_batch[..., :2], axis=-1)
-        sun_elevation = np.divide(sun_vectors_batch[..., 2], sun_xy_norm, out=np.zeros_like(
-            sun_vectors_batch[..., 2]), where=sun_xy_norm != 0)
+    #     sun_xy_norm = np.linalg.norm(sun_vectors_batch[..., :2], axis=-1)
+    #     sun_elevation = np.divide(sun_vectors_batch[..., 2], sun_xy_norm, out=np.zeros_like(
+    #         sun_vectors_batch[..., 2]), where=sun_xy_norm != 0)
 
-        perp_dist = np.einsum(
-            "ikl, ijl -> ijk", sun_vectors_batch[..., :2], lines_3d[..., :2])
-        parallel_dist = np.abs(
-            np.einsum("ikl, ijl -> ijk", sun_perp[..., :2], lines_3d[..., :2]))
+    #     perp_dist = np.einsum(
+    #         "ikl, ijl -> ijk", sun_vectors_batch[..., :2], lines_3d[..., :2])
+    #     parallel_dist = np.abs(
+    #         np.einsum("ikl, ijl -> ijk", sun_perp[..., :2], lines_3d[..., :2]))
 
-        lines_xy_norm = np.linalg.norm(lines_3d[..., :2], axis=-1)
-        receiver_elevation = np.where(
-            lines_xy_norm > 0, lines_3d[..., 2] / lines_xy_norm, np.inf)
+    #     lines_xy_norm = np.linalg.norm(lines_3d[..., :2], axis=-1)
+    #     receiver_elevation = np.where(
+    #         lines_xy_norm > 0, lines_3d[..., 2] / lines_xy_norm, np.inf)
 
-        perp_mask = perp_dist < 0
-        parallel_mask = parallel_dist > (
-            tower_diameter / 2)[:, np.newaxis, np.newaxis]
-        elevation_mask = (sun_elevation[:, np.newaxis, :] > 0) & (
-            sun_elevation[:, np.newaxis, :] <= receiver_elevation[:, :, np.newaxis])
+    #     perp_mask = perp_dist < 0
+    #     parallel_mask = parallel_dist > (
+    #         tower_diameter / 2)[:, np.newaxis, np.newaxis]
+    #     elevation_mask = (sun_elevation[:, np.newaxis, :] > 0) & (
+    #         sun_elevation[:, np.newaxis, :] <= receiver_elevation[:, :, np.newaxis])
 
-        shadow_mask = (~perp_mask) & (~parallel_mask) & elevation_mask
-        return shadow_mask
+    #     shadow_mask = (~perp_mask) & (~parallel_mask) & elevation_mask
+    #     return shadow_mask
 
     @staticmethod
     @jit(nopython=True, parallel=True, fastmath=True)
@@ -341,15 +342,14 @@ class ShadowModel:
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
                 if (mode.lower() in ["rotor", "both", "combined"] and rotor_shadow is not None):
-                    calculator = (
-                        self._calculate_rotor_shadow_batch_numba if self.use_numba else self._calculate_rotor_shadow_batch_numpy)
-                    rotor_shadow[s_slice, r_slice, time_slice] = calculator(
+                    # calculator = (
+                    #     self._calculate_rotor_shadow_batch_numba if self.use_numba else self._calculate_rotor_shadow_batch_numpy)
+                    # rotor_shadow[s_slice, r_slice, time_slice] = calculator(
+                    #     batch_lines_3d, batch_wind_dir, batch_sun_vectors, self.turbine_diameter)
+                    rotor_shadow[s_slice, r_slice, time_slice] = self._calculate_rotor_shadow_batch_numba(
                         batch_lines_3d, batch_wind_dir, batch_sun_vectors, self.turbine_diameter)
-
                 if (mode.lower() in ["tower", "both", "combined"] and tower_shadow is not None):
-                    calculator = (
-                        self._calculate_tower_shadow_batch_numba if self.use_numba else self._calculate_tower_shadow_batch_numpy)
-                    tower_shadow[s_slice, r_slice, time_slice] = calculator(
+                    tower_shadow[s_slice, r_slice, time_slice] = self._calculate_tower_shadow_batch_numba(
                         batch_lines_3d, batch_sun_vectors, self.tower_diameter, self.src_h[s_slice]if hasattr(self.src_h, "__len__")else self.src_h)
 
                 pbar.update(1)
