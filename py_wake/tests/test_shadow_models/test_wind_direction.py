@@ -112,7 +112,3 @@ def test_custom_direction(wind_direction_setup):
     angles = wind_dir.custom_direction(custom_func)
     assert len(angles) == len(dates)
     assert np.all(angles == 45.0)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "--color=yes"])

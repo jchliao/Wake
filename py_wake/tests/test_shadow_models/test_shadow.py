@@ -141,7 +141,3 @@ def test_error_conditions():
             time=time,
             wind_direction=[0]
         )
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "--color=yes"])
