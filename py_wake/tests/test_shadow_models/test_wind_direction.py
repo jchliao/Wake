@@ -94,6 +94,13 @@ def test_probabilistic_direction(wind_direction_setup):
         unequal_wd = np.array([0, 45, 180, 270])
         wind_dir.probabilistic_direction(unequal_wd, f)
 
+    wd = np.array([0])
+    f = np.array([1])
+
+    vectors = wind_dir.probabilistic_direction(
+        wd, f, seed=1234, return_angle=True)
+    assert vectors.shape == (wind_dir.n_points,)
+
 
 def test_custom_direction(wind_direction_setup):
     """Test custom direction function"""
@@ -105,3 +112,7 @@ def test_custom_direction(wind_direction_setup):
     angles = wind_dir.custom_direction(custom_func)
     assert len(angles) == len(dates)
     assert np.all(angles == 45.0)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v", "--color=yes"])

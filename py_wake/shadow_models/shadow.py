@@ -534,66 +534,70 @@ class ShadowModel:
         return rotor_shadow, tower_shadow
 
 
-if __name__ == "__main__":
-    from matplotlib.colors import LogNorm
+def main():
+    if __name__ == "__main__":
+        from matplotlib.colors import LogNorm
 
-    from py_wake.examples.data import example_data_path
-    from py_wake.flow_map import XYGrid
-    from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
-    from py_wake.site import XRSite
-    from py_wake.wind_turbines import WindTurbine
-    from py_wake.wind_turbines.power_ct_functions import CubePowerSimpleCt
+        from py_wake.examples.data import example_data_path
+        from py_wake.flow_map import XYGrid
+        from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
+        from py_wake.site import XRSite
+        from py_wake.wind_turbines import WindTurbine
+        from py_wake.wind_turbines.power_ct_functions import CubePowerSimpleCt
 
-    d = np.load(example_data_path + "/time_series.npz")
-    n_days = 30
-    wd, ws, ws_std = [d[k][: 6 * 24 * n_days] for k in ["wd", "ws", "ws_std"]]
-    ti = np.minimum(ws_std / ws, 0.5)
-    time_stamp = pd.date_range(
-        "2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz="Europe/Copenhagen")
-    ws = np.ones(len(time_stamp)) * 10
-    wd = np.random.uniform(0, 0, len(time_stamp))
-    wt = WindTurbine(name="test", diameter=100, hub_height=200, powerCtFunction=CubePowerSimpleCt(ws_cutin=3, ws_cutout=25,
-                     ws_rated=12, power_rated=2000, power_unit="kW", ct=8 / 9, additional_models=[],), tower_diameter=np.array([100]))
+        d = np.load(example_data_path + "/time_series.npz")
+        n_days = 30
+        wd, ws, ws_std = [d[k][: 6 * 24 * n_days]
+                          for k in ["wd", "ws", "ws_std"]]
+        ti = np.minimum(ws_std / ws, 0.5)
+        time_stamp = pd.date_range(
+            "2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz="Europe/Copenhagen")
+        ws = np.ones(len(time_stamp)) * 10
+        wd = np.random.uniform(0, 0, len(time_stamp))
+        wt = WindTurbine(name="test", diameter=100, hub_height=200, powerCtFunction=CubePowerSimpleCt(ws_cutin=3, ws_cutout=25,
+                                                                                                      ws_rated=12, power_rated=2000, power_unit="kW", ct=8 / 9, additional_models=[],), tower_diameter=np.array([100]))
 
-    x, y = [12, 11.99, 11.985], [55, 55.01, 54.99]
-    f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064,
-         0.086, 0.118, 0.152, 0.147, 0.1, 0.052]
-    A = [9.177, 9.782, 9.532, 9.91, 10.043, 9.594,
-         9.584, 10.515, 11.399, 11.687, 11.637, 10.088]
-    k = [2.393, 2.447, 2.412, 2.592, 2.756, 2.596,
-         2.584, 2.549, 2.471, 2.607, 2.627, 2.326]
-    wds = np.linspace(0, 360, len(f), endpoint=False)
-    ti = 0.1
+        x, y = [12, 11.99, 11.985], [55, 55.01, 54.99]
+        f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064,
+             0.086, 0.118, 0.152, 0.147, 0.1, 0.052]
+        A = [9.177, 9.782, 9.532, 9.91, 10.043, 9.594,
+             9.584, 10.515, 11.399, 11.687, 11.637, 10.088]
+        k = [2.393, 2.447, 2.412, 2.592, 2.756, 2.596,
+             2.584, 2.549, 2.471, 2.607, 2.627, 2.326]
+        wds = np.linspace(0, 360, len(f), endpoint=False)
+        ti = 0.1
 
-    site = XRSite(ds=xr.Dataset(
-        data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}))
+        site = XRSite(ds=xr.Dataset(
+            data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}))
 
-    wf_model = Bastankhah_PorteAgel_2014(site, wt, k=0.0324555)
-    sim_res_time = wf_model(
-        x,
-        y,  # wind turbine positions
-        wd=wd,  # Wind direction time series
-        ws=ws,  # Wind speed time series
-        time=time_stamp,  # time stamps
-        TI=ti,  # turbulence intensity time series
-    )
-    src_crs = "EPSG:4326"
-    sm = sim_res_time.shadow_model(src_crs)
+        wf_model = Bastankhah_PorteAgel_2014(site, wt, k=0.0324555)
+        sim_res_time = wf_model(
+            x,
+            y,  # wind turbine positions
+            wd=wd,  # Wind direction time series
+            ws=ws,  # Wind speed time series
+            time=time_stamp,  # time stamps
+            TI=ti,  # turbulence intensity time series
+        )
+        src_crs = "EPSG:4326"
+        sm = sim_res_time.shadow_model(src_crs)
 
-    rec_crs = "EPSG:4326"
-    mode = "combined"
+        rec_crs = "EPSG:4326"
+        mode = "combined"
 
-    res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 100), y=np.linspace(
-        54.99, 55.01, 100), h=0), rec_crs=rec_crs, mode=mode)
+        res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 100), y=np.linspace(
+            54.99, 55.01, 100), h=0), rec_crs=rec_crs, mode=mode)
 
-    # anim = res.sel().animate()
-    # plt.show()
+        anim = res.sel().animate(show=True)
 
-    res.plot(cmap="jet", norm=LogNorm())
-    start = pd.Timestamp("2024-02-03 12:20:00", tz="Europe/Copenhagen")
-    end = pd.Timestamp("2024-02-03 12:30:00", tz="Europe/Copenhagen")
+        res.plot(cmap="jet", norm=LogNorm())
+        start = pd.Timestamp("2024-02-03 12:20:00", tz="Europe/Copenhagen")
+        end = pd.Timestamp("2024-02-03 12:30:00", tz="Europe/Copenhagen")
 
-    rec_x, rec_y = [12.015, 12.0], [54.995, 55.005]
-    res = sm.run(grid=Points(x=rec_x, y=rec_y, h=[0, 0]), mode=mode)
-    res.calendar()
-    res.sel(time=slice('2024-01-01', '2024-01-02')).plot()
+        rec_x, rec_y = [12.015, 12.0], [54.995, 55.005]
+        res = sm.run(grid=Points(x=rec_x, y=rec_y, h=[0, 0]), mode=mode)
+        res.calendar()
+        res.sel(time=slice('2024-01-01', '2024-01-02')).plot()
+
+
+main()
