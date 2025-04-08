@@ -123,8 +123,13 @@ class CoordinateConverter:
 
     @staticmethod
     def get_zone_letter(lat):
-        if hasattr(lat, "__len__") and len(lat) > 0:
-            lat = lat.flat[0]
+        if hasattr(lat, "__len__"):
+            # Convert to numpy array first
+            lat_array = np.array(lat)
+            if lat_array.size == 0:
+                return None
+
+            lat = float(lat_array.mean())
 
         if -80 <= lat <= 84:
             return CoordinateConverter.ZONE_LETTERS[int(lat + 80) >> 3]
