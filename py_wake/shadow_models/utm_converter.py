@@ -359,7 +359,7 @@ class CoordinateConverter:
             utm_crs, zone, hemi = self.get_utm_crs(zone, hemi)
             e, n = self.to_crs(utm_crs)
 
-            return e, n, zone, hemi
+            # return e, n, zone, hemi # No supported
 
     def to_wgs84(self):
         return self.get_wgs84()

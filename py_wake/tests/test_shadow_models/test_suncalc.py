@@ -7,7 +7,7 @@ from py_wake.shadow_models.suncalc import solar_position
 def test_solar_position_basic():
     """Test basic solar position calculation"""
     latitude, longitude = 55.0, 12.0
-    time_index = pd.DatetimeIndex(['2024-06-21 12:00:00'], tz='UTC')
+    time_index = pd.DatetimeIndex(['2024-06-21 12:00:00'])
     sun_vectors, solar_elevation = solar_position(
         time_index, latitude, longitude)
 

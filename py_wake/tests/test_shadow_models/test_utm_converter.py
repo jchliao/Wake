@@ -8,7 +8,7 @@ UTM_ZONE_EXPECTED = 30
 UTM_HEMI_EXPECTED = "N"
 UTM_E_EXPECTED = 699316.0
 UTM_N_EXPECTED = 5710164.0
-LONDON_UTM_CRS = "+proj=utm +zone=30 +ellps=WGS84 +datum=WGS84 +units=m +no_defs"
+LONDON_UTM_CRS = "+proj=utm +zone=30 N +ellps=WGS84 +datum=WGS84 +units=m +no_defs"
 LAT_SYD = -33.8688
 LON_SYD = 151.2093
 UTM_ZONE_SYD = 56
@@ -417,3 +417,36 @@ def test_properties(wgs_converter, wgs_converter_sydney):
     assert wgs_converter.utm_hemi == UTM_HEMI_EXPECTED
     assert wgs_converter_sydney.utm_zone == UTM_ZONE_SYD
     assert wgs_converter_sydney.utm_hemi == UTM_HEMI_SYD
+
+
+def test_to_utm_with_different_crs():
+    """Test to_utm method with non-WGS84 input CRS"""
+    converter = CoordinateConverter(
+        [UTM_E_EXPECTED], [UTM_N_EXPECTED], LONDON_UTM_CRS)
+
+    with pytest.raises(ValueError, match="Conversion from"):
+        converter.to_utm(zone=33)
+
+
+def test_to_wgs84_direct_call():
+    """Test direct call to to_wgs84 method"""
+    # Create converter with WGS84 coordinates
+    lat, lon = 55.0, 12.0
+    converter = CoordinateConverter.from_latlon(lat, lon)
+
+    lon_result, lat_result = converter.to_wgs84()
+    assert np.isclose(lon_result, lon)
+    assert np.isclose(lat_result, lat)
+
+    utm_converter = CoordinateConverter(
+        UTM_E_EXPECTED,
+        UTM_N_EXPECTED,
+        LONDON_UTM_CRS,
+    )
+    lon_utm, lat_utm = utm_converter.to_wgs84()
+    assert isinstance(lon_utm, np.float64)
+    assert isinstance(lat_utm, np.float64)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v", "--color=yes"])
