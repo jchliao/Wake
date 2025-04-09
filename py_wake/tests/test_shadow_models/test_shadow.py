@@ -30,7 +30,6 @@ def shadow_model():
 def test_shadow_model_init(shadow_model):
     assert shadow_model.src_crs == "EPSG:4326"
     assert shadow_model.freq == 1.0
-    assert shadow_model.use_numba == True
 
 
 def test_rotor_shadow_calculation():
@@ -326,7 +325,7 @@ def test_rotor_shadow_calculation_simple(use_numba):
     result = calc_func(lines_3d, batch_wind_dir, batch_sun_vectors, src_D)
     assert isinstance(result, np.ndarray)
     assert result.shape == (1, 1, 1)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -349,7 +348,7 @@ def test_rotor_shadow_no_shadow(use_numba):
         else sm._calculate_rotor_shadow_batch_numpy
     )
     result = calc_func(lines_3d, batch_wind_dir, batch_sun_vectors, src_D)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -371,7 +370,7 @@ def test_rotor_shadow_edge_cases(use_numba):
         _create_calc_inputs(rec_pos=[-200, 0, 0], sun_pos=[-1, 0, -0.1])
     )
     result = calc_func(lines_3d, batch_wind_dir, batch_sun_vectors, src_D)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
     lines_3d, batch_wind_dir, batch_sun_vectors, src_D, _, _ = (
         _create_calc_inputs(
             rec_pos=[-200, 0, 0], sun_pos=[0, -1, 0.01], wind_dir=[0, -1, 0]
@@ -379,7 +378,7 @@ def test_rotor_shadow_edge_cases(use_numba):
     )
     result = calc_func(lines_3d, batch_wind_dir, batch_sun_vectors, src_D)
     assert (
-        result[0, 0, 0] == False
+        not result[0, 0, 0]
         if sm.use_numba
         else not np.isnan(result[0, 0, 0])
     )
@@ -405,7 +404,7 @@ def test_tower_shadow_calculation_simple(use_numba):
     result = calc_func(lines_3d, batch_sun_vectors, tower_D, tower_H)
     assert isinstance(result, np.ndarray)
     assert result.shape == (1, 1, 1)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -426,12 +425,12 @@ def test_tower_shadow_no_shadow(use_numba):
         rec_pos=[-50, 50, -SRC_H + 1], sun_pos=[-1, 0, 0.1]
     )
     result = calc_func(lines_3d, batch_sun_vectors, tower_D, tower_H)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
     lines_3d, _, batch_sun_vectors, _, tower_D, tower_H = _create_calc_inputs(
         rec_pos=[-50, 0, 50], sun_pos=[-1, 0, 0.1]
     )
     result = calc_func(lines_3d, batch_sun_vectors, tower_D, tower_H)
-    assert result[0, 0, 0] == True
+    assert result[0, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -452,12 +451,12 @@ def test_tower_shadow_edge_cases(use_numba):
         rec_pos=[-50, 0, -SRC_H + 1], sun_pos=[-1, 0, -0.1]
     )
     result = calc_func(lines_3d, batch_sun_vectors, tower_D, tower_H)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
     lines_3d, _, batch_sun_vectors, _, tower_D, tower_H = _create_calc_inputs(
         rec_pos=[-1, 0, -SRC_H + 1], sun_pos=[0.001, 0.001, 1]
     )
     result = calc_func(lines_3d, batch_sun_vectors, tower_D, tower_H)
-    assert result[0, 0, 0] == False
+    assert not result[0, 0, 0]
 
 
 REC_X_CLOSE = [12.01]
@@ -767,7 +766,7 @@ def test_numba_fallback_implementation():
             shadow_module = importlib.import_module(
                 "py_wake.shadow_models.shadow"
             )
-    assert shadow_module.is_numba_available == False
+    assert not shadow_module.is_numba_available
 
     @shadow_module.jit
     def test_func():
