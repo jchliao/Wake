@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-import py_wake.shadow_models.shadow as shadow_module
 from py_wake.flow_map import HorizontalGrid, Points, XYGrid
 from py_wake.shadow_models.shadow import ShadowModel, is_numba_available
 from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
@@ -783,6 +782,9 @@ def test_numba_fallback_implementation():
 
 
 def test_calculate_rotor_shadow_batch_numba():
+    import numpy as np
+
+    import py_wake.shadow_models.shadow as shadow_module
 
     ShadowClass = None
     for name in dir(shadow_module):
@@ -791,6 +793,7 @@ def test_calculate_rotor_shadow_batch_numba():
             ShadowClass = obj
             break
     assert (ShadowClass is not None)
+
     calculate_function = ShadowClass._calculate_rotor_shadow_batch_numba
     n_sources, n_receivers = 2, 3
     n_times = 4
@@ -874,6 +877,7 @@ def test_calculate_tower_shadow_batch_numba():
             ShadowClass = obj
             break
     assert (ShadowClass is not None)
+
     calculate_function = ShadowClass._calculate_tower_shadow_batch_numba
     n_sources, n_receivers = 2, 3
     n_times = 4

@@ -259,7 +259,7 @@ class ShadowModel:
         return result
 
     def shadow_tracing(
-            self, rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode: str = "both", time_batch_size: int = 1000, receptor_batch_size: int = 5000, turbine_batch_size: int = 10):
+            self, rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode: str = "both", verbose: bool = True, time_batch_size: int = 1000, receptor_batch_size: int = 5000, turbine_batch_size: int = 10):
         """
         Calculate shadow presence with efficient multi-dimensional batching.
 
@@ -324,7 +324,7 @@ class ShadowModel:
         total_batches = len(time_batches) * \
             len(receptor_batches) * len(turbine_batches)
 
-        with tqdm(total=total_batches, desc="Processing shadow batches") as pbar:
+        with tqdm(total=total_batches, desc="Processing shadow batches", disable=not verbose) as pbar:
             for ((t_start, t_end), (r_start, r_end), (s_start, s_end)) in itertools.product(time_batches, receptor_batches, turbine_batches):
 
                 time_slice = slice(t_start, t_end)
@@ -388,7 +388,7 @@ class ShadowModel:
                 "The grid must be instance of Grid or None")
         return grid + (plane,)
 
-    def run(self, grid=None, rec_crs="EPSG:4326", mode="both"):
+    def run(self, grid=None, rec_crs="EPSG:4326", mode="both", verbose=True):
         """
         Calculate shadow time series for a grid or discrete points
 
@@ -405,6 +405,8 @@ class ShadowModel:
             Coordinate reference system of coordinates
         mode : str, default "both"
             Shadow type to calculate: "rotor", "tower", or "both"
+        verbose : bool, default True
+            If True, prints progress information
 
         Returns
         -------
@@ -419,7 +421,7 @@ class ShadowModel:
         is_points = isinstance(grid, Points)
 
         rotor_shadow, tower_shadow = self.__call__(
-            x_j, y_j, h_j, rec_crs, mode)
+            x_j, y_j, h_j, rec_crs, mode, verbose)
 
         n_turbines = len(self.src_x)
 
@@ -518,7 +520,7 @@ class ShadowModel:
             return ShadowMap(dataset)
 
     def __call__(
-        self, rec_x, rec_y, rec_h, rec_crs, mode: str = "both", batch_size: int = 100000
+        self, rec_x, rec_y, rec_h, rec_crs, mode: str = "both", verbose: bool = True
     ):
         rec_x = np.atleast_1d(rec_x)
         rec_y = np.atleast_1d(rec_y)
@@ -533,7 +535,7 @@ class ShadowModel:
             *self.src_converter.get_zone())
 
         rotor_shadow, tower_shadow = self.shadow_tracing(
-            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, batch_size
+            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, verbose
         )
         return rotor_shadow, tower_shadow
 

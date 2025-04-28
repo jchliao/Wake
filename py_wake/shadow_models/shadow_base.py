@@ -192,17 +192,15 @@ class ShadowBase:
     def save(self, filepath):
         """
         Save shadow results to a NetCDF file.
-
         Parameters
         ----------
-        filepath : str
-            Path to save the NetCDF file. Extension .nc will be added if not present.
+        filepath : str or path-like object
+        Path to save the NetCDF file. Extension .nc will be added if not present.
         """
         dataset_to_save = self.dataset.copy()
         dataset_to_save.attrs["save_time"] = np.datetime64("now").astype(str)
         dataset_to_save.attrs["freq"] = self.freq
         dataset_to_save.attrs["mode"] = self.mode
-
         if "time" in dataset_to_save.coords:
             try:
                 times = pd.DatetimeIndex(dataset_to_save.time.values)
@@ -220,9 +218,9 @@ class ShadowBase:
                         "Cannot convert time data to a serializable format"
                     )
 
+        filepath = str(filepath)
         if not filepath.endswith(".nc"):
             filepath = f"{filepath}.nc"
-
         dataset_to_save.to_netcdf(filepath)
         print(f"Shadow results saved to {filepath}")
 
@@ -267,6 +265,9 @@ class ShadowBase:
             raise AttributeError(
                 f"Neither {self.__class__.__name__} nor its dataset has attribute '{name}'"
             )
+
+    def __getitem__(self, item):
+        return self.dataset[item]
 
 
 class ShadowMap(ShadowBase):
@@ -360,12 +361,8 @@ class ShadowMap(ShadowBase):
             default_style.update(source_style)
 
         if self.mode != "combined":
-            try:
-                if hasattr(self, "src_x") and hasattr(self, "src_y"):
-                    ax.scatter(self.src_x, self.src_y, **default_style)
-                    ax.legend()
-            except AttributeError:
-                pass
+            ax.scatter(self.src_x, self.src_y, **default_style)
+            ax.legend()
 
         ax.set(xlabel="Longitude", ylabel="Latitude",
                title=title, aspect="equal")
@@ -374,11 +371,7 @@ class ShadowMap(ShadowBase):
         plt.tight_layout()
 
         if save_path:
-            try:
-                plt.savefig(save_path, bbox_inches="tight", dpi=300)
-                print(f"Figure saved to {save_path}")
-            except Exception as e:
-                print(f"Error saving figure: {e}")
+            plt.savefig(save_path, bbox_inches="tight", dpi=300)
 
         if show:
             plt.show()
@@ -605,11 +598,8 @@ class ShadowMap(ShadowBase):
         if save_path:
             writer = "pillow" if save_path.endswith(
                 (".gif", ".png")) else "ffmpeg"
-            try:
-                anim.save(save_path, writer=writer)
-                print(f"Animation saved to {save_path}")
-            except Exception as e:
-                print(f"Error saving animation: {e}")
+            anim.save(save_path, writer=writer)
+
         if show:
             plt.show()
 
@@ -813,6 +803,12 @@ class ShadowResult(ShadowBase):
         date_to_idx = {date: i for i, date in enumerate(unique_dates)}
 
         start_hour, end_hour = hour_range if hour_range else (0, 24)
+        if not (0 <= start_hour <= 24 and 0 <= end_hour <= 24):
+            raise ValueError("Hours must be between 0 and 24")
+        if start_hour > end_hour:
+            raise ValueError(
+                "Start hour must be less than or equal to end hour")
+
         minutes_per_day = (end_hour - start_hour) * 60
         minute_offset = start_hour * 60
 
@@ -826,9 +822,13 @@ class ShadowResult(ShadowBase):
         n_receptors = len(rec_x)
 
         if turbine_labels is not None and len(turbine_labels) != n_turbines:
-            turbine_labels = None
+            raise ValueError(
+                "Length of turbine_labels must match number of turbines"
+            )
         if receptor_labels is not None and len(receptor_labels) != n_receptors:
-            receptor_labels = None
+            raise ValueError(
+                "Length of receptor_labels must match number of receptors"
+            )
 
         n_cols = min(n_receptors, 3) if n_receptors > 2 else n_receptors
         n_rows = (n_receptors + n_cols - 1) // n_cols
