@@ -8,6 +8,8 @@ from py_wake.flow_map import Points, XYGrid
 from py_wake.shadow_models.shadow import ShadowModel
 from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 import matplotlib.dates as mdates
+from unittest.mock import patch
+import inspect
 
 
 @pytest.fixture
@@ -861,3 +863,301 @@ def test_legend_sorting_and_empty(complex_shadow_dataset):
     fig_empty, axes_empty = shadow_no_shadows.calendar(show=False)
     assert len(fig_empty.legends) == 0
     plt.close(fig_empty)
+
+
+def test_collapse_turbine_var_without_wt_dimension():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(2, 2, len(times))).astype(bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(2, 2, len(times))).astype(bool)),
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0, 12.1]),
+            "src_y": (["wt"], [55.0, 55.1]),
+            "non_wt_var": (["rec", "time"], np.random.rand(2, len(times))),
+        },
+        coords={
+            "wt": [0, 1],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "both",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow = ShadowMap(ds)
+    collapsed = shadow.collapse_turbine()
+    assert "non_wt_var" in collapsed.dataset.data_vars
+    assert np.array_equal(
+        collapsed.dataset["non_wt_var"].values,
+        ds["non_wt_var"].values)
+
+
+def test_animate_scatter_exception():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    x = np.linspace(10, 11, 5)
+    y = np.linspace(50, 51, 5)
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(1, 1, len(times))).astype(bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(1, 1, len(times))).astype(bool)),
+            "rec_x": (["rec"], [12.0]),
+            "rec_y": (["rec"], [55.0]),
+            "src_x": (["wt"], [12.0]),
+            "src_y": (["wt"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0],
+            "time": times,
+            "x": x,
+            "y": y
+        },
+        attrs={
+            "mode": "both",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_map = ShadowMap(ds)
+    original_scatter = plt.Axes.scatter
+
+    def patched_scatter(self, *args, **kwargs):
+        stack = inspect.stack()
+        if any('animate' in frame.function for frame in stack):
+            if hasattr(shadow_map, 'src_x') and hasattr(shadow_map, 'src_y'):
+                raise RuntimeError("Forced exception in scatter")
+        return original_scatter(self, *args, **kwargs)
+    plt.Axes.scatter = patched_scatter
+    try:
+        anim = shadow_map.animate(show=False)
+        assert anim is not None
+    finally:
+        plt.Axes.scatter = original_scatter
+        plt.close('all')
+
+
+def test_animate_invalid_source_coordinates_type():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    x = np.linspace(10, 11, 5)
+    y = np.linspace(50, 51, 5)
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(1, 1, len(times))).astype(bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(1, 1, len(times))).astype(bool)),
+            "rec_x": (["rec"], [12.0]),
+            "rec_y": (["rec"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0],
+            "time": times,
+            "x": x,
+            "y": y
+        },
+        attrs={
+            "mode": "both",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_map = ShadowMap(ds)
+    shadow_map.src_x = "invalid_x"
+    shadow_map.src_y = "invalid_y"
+    anim = shadow_map.animate(show=False)
+    assert anim is not None
+    plt.close('all')
+
+
+def test_calendar_sunrise_sunset_nan_altitude():
+    times = pd.date_range("2024-12-21", "2024-12-23", freq="1h", tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (
+                [
+                    "wt", "rec", "time"], np.random.randint(
+                    0, 2, size=(
+                        1, 1, len(times))).astype(bool)), "Tower shadow": (
+                            [
+                                "wt", "rec", "time"], np.random.randint(
+                                    0, 2, size=(
+                                        1, 1, len(times))).astype(bool)), "rec_x": (
+                                            ["rec"], [12.0]), "rec_y": (
+                                                ["rec"], [89.9]), "src_x": (
+                                                    ["wt"], [12.0]), "src_y": (
+                                                        ["wt"], [89.9]), }, coords={
+                                                            "wt": [0], "rec": [0], "time": times, }, attrs={
+            "mode": "both", "freq": 1.0, "tz": "UTC"})
+
+    def mock_solar_position(times, latitude, longitude):
+        shape = (len(latitude), len(times), 2)
+        solar_pos = np.zeros(shape)
+        celestial_coords = np.zeros(shape)
+        celestial_coords[:, 0, 1] = 5.0
+        celestial_coords[:, 1, 1] = -5.0
+        celestial_coords[:, 2, 1] = 5.0
+        celestial_coords[:, 3, 1] = np.nan
+        return solar_pos, celestial_coords
+    with patch('py_wake.shadow_models.shadow_base.solar_position', mock_solar_position):
+        shadow_result = ShadowResult(ds)
+        fig, axes = shadow_result.calendar(show=False)
+        plt.close(fig)
+
+
+def test_calendar_rotor_mode():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.ones((1, 2, len(times)), dtype=bool)),
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0]),
+            "src_y": (["wt"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "rotor",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_result = ShadowResult(ds)
+    fig, axes = shadow_result.calendar(show=False)
+    plt.close(fig)
+
+
+def test_calendar_tower_mode():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Tower shadow": (["wt", "rec", "time"], np.ones((1, 2, len(times)), dtype=bool)),
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0]),
+            "src_y": (["wt"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "tower",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_result = ShadowResult(ds)
+    fig, axes = shadow_result.calendar(show=False)
+    plt.close(fig)
+
+
+def test_calendar_invalid_mode():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0]),
+            "src_y": (["wt"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "invalid_mode",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_result = ShadowResult(ds)
+    with pytest.raises(ValueError, match="Invalid shadow mode"):
+        shadow_result.calendar(show=False)
+
+
+def test_calendar_mismatched_turbine_labels():
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.ones((2, 2, len(times)), dtype=bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.ones((2, 2, len(times)), dtype=bool)),
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0, 12.1]),
+            "src_y": (["wt"], [55.0, 55.1]),
+        },
+        coords={
+            "wt": [0, 1],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "both",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+    shadow_result = ShadowResult(ds)
+    with pytest.raises(ValueError, match="Length of turbine_labels must match number of turbines"):
+        shadow_result.calendar(turbine_labels=["T1"], show=False)
+
+
+def test_calendar_sunrise_sunset_invalid_time_mask():
+    times = pd.date_range("2024-01-01", "2024-01-03", freq="1h", tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (
+                [
+                    "wt", "rec", "time"], np.random.randint(
+                    0, 2, size=(
+                        1, 1, len(times))).astype(bool)), "Tower shadow": (
+                            [
+                                "wt", "rec", "time"], np.random.randint(
+                                    0, 2, size=(
+                                        1, 1, len(times))).astype(bool)), "rec_x": (
+                                            ["rec"], [12.0]), "rec_y": (
+                                                ["rec"], [55.0]), "src_x": (
+                                                    ["wt"], [12.0]), "src_y": (
+                                                        ["wt"], [55.0]), }, coords={
+                                                            "wt": [0], "rec": [0], "time": times, }, attrs={
+            "mode": "both", "freq": 1.0, "tz": "UTC"})
+    shadow_result = ShadowResult(ds)
+    fig, axes = shadow_result.calendar(hour_range=(10, 14), show=False)
+    plt.close(fig)
