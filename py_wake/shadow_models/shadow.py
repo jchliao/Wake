@@ -124,6 +124,7 @@ class ShadowModel:
 
         self.n_src = len(src_x)
         self.use_numba = is_numba_available
+        self.memory_warning_limit = 1  # GB
 
     @staticmethod
     # (i:n_sources, j:n_receivers, k:n_times, l:n_dim)
@@ -369,7 +370,7 @@ class ShadowModel:
             n_times * np.dtype(np.bool_).itemsize
         n_arrays = 2 if mode == "both" else 1
         size_gb = array_size / (1024**3) * n_arrays
-        if size_gb > 1:  # Warning threshold of 1GB
+        if size_gb > self.memory_warning_limit:  # Warning threshold of 1GB
             warnings.warn(
                 f"Large shadow arrays detected! The shadow array will use {size_gb:.2f} GB of memory.", RuntimeWarning)
 

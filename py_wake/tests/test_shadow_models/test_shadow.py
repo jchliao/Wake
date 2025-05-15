@@ -649,7 +649,7 @@ def test_call_method(shadow_model):
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 4
-    n_receptors_large = 1000000
+    n_receptors_large = 100000
     n_times_large = 180
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
@@ -668,6 +668,8 @@ def test_memory_warning(default_time):
         time=time_large,
         wind_direction=wd_large,
     )
+    sm_large.memory_warning_limit = 0.01  # GB
+
     with patch("py_wake.shadow_models.shadow.solar_position") as mock_solar:
         dummy_sun = np.zeros((n_turbines_large, n_times_large, 3))
         dummy_sun[:, :, 2] = 0.1
