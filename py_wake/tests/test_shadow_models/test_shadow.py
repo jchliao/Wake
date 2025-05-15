@@ -649,7 +649,7 @@ def test_call_method(shadow_model):
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 5
-    n_receptors_large = 250
+    n_receptors_large = 500
     n_times_large = 52560
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
