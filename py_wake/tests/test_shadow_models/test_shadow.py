@@ -650,7 +650,7 @@ def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 5
     n_receptors_large = 1000
-    n_times_large = 525600
+    n_times_large = 52560
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
     rec_x_large = np.linspace(11.9, 12.2, n_receptors_large)
