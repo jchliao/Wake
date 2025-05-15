@@ -9,6 +9,7 @@ from py_wake.shadow_models.shadow import ShadowModel
 from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 import matplotlib.dates as mdates
 
+
 @pytest.fixture
 def sample_shadow_map_dataset():
     time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
@@ -26,6 +27,7 @@ def sample_shadow_map_dataset():
     )
     return sm.run(grid=grid)
 
+
 @pytest.fixture
 def sample_shadow_result_dataset():
     time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
@@ -40,6 +42,7 @@ def sample_shadow_result_dataset():
     )
     grid = Points(x=[12.0, 12.01], y=[55.1, 55.0], h=[0, 0])
     return sm.run(grid=grid)
+
 
 @pytest.fixture
 def complex_shadow_dataset():
@@ -62,7 +65,7 @@ def complex_shadow_dataset():
             "Rotor shadow": (["wt", "rec", "time"], rotor_shadow),
             "Tower shadow": (["wt", "rec", "time"], tower_shadow),
             "Combined shadow": (["wt", "rec", "time"], combined_shadow),
-            "rec_x": (["rec"], [10, 11.1, 11.2]),  
+            "rec_x": (["rec"], [10, 11.1, 11.2]),
             "rec_y": (["rec"], [50, 50.1, 51.2]),
             "src_x": (["wt"], [10.2, 11.8]),
             "src_y": (["wt"], [50.2, 50.8]),
@@ -82,6 +85,7 @@ def complex_shadow_dataset():
     )
     return ds
 
+
 def test_shadow_map_plot(sample_shadow_map_dataset):
     shadow_map = sample_shadow_map_dataset
     fig, ax = shadow_map.plot(show=False)
@@ -98,6 +102,7 @@ def test_shadow_map_plot(sample_shadow_map_dataset):
         show=False,
     )
     plt.close(fig)
+
 
 def test_shadow_map_animation(sample_shadow_map_dataset):
     shadow_map = sample_shadow_map_dataset
@@ -121,6 +126,7 @@ def test_shadow_map_animation(sample_shadow_map_dataset):
     )
     plt.close("all")
 
+
 def test_shadow_result_plot(sample_shadow_result_dataset):
     shadow_result = sample_shadow_result_dataset
     fig, ax = shadow_result.plot(show=False)
@@ -138,6 +144,7 @@ def test_shadow_result_plot(sample_shadow_result_dataset):
     )
     plt.close(fig)
 
+
 def test_shadow_result_calendar(sample_shadow_result_dataset):
     shadow_result = sample_shadow_result_dataset
     fig, axes = shadow_result.calendar(
@@ -150,6 +157,7 @@ def test_shadow_result_calendar(sample_shadow_result_dataset):
     assert isinstance(fig, plt.Figure)
     assert isinstance(axes, np.ndarray)
     plt.close(fig)
+
 
 def test_plot_save_functionality(
     sample_shadow_map_dataset, sample_shadow_result_dataset, tmp_path
@@ -166,6 +174,7 @@ def test_plot_save_functionality(
     shadow_result.calendar(save_path=str(calendar_path), show=False)
     assert calendar_path.exists()
 
+
 def test_animation_save(sample_shadow_map_dataset, tmp_path):
     shadow_map = sample_shadow_map_dataset
     gif_path = tmp_path / "animation.gif"
@@ -178,17 +187,20 @@ def test_animation_save(sample_shadow_map_dataset, tmp_path):
     except Exception as e:
         pytest.skip(f"MP4 saving failed (possibly no ffmpeg): {e}")
 
+
 def test_shadow_base_invalid_mode():
     ds = xr.Dataset(attrs={"mode": "invalid", "freq": 1.0})
     shadow = ShadowMap(ds)
     with pytest.raises(ValueError):
         shadow.get_combined_shadow()
 
+
 def test_shadow_base_attribute_error():
     ds = xr.Dataset(attrs={"mode": "both", "freq": 1.0})
     shadow = ShadowMap(ds)
     with pytest.raises(AttributeError):
         shadow.nonexistent_attribute
+
 
 def test_shadow_base_item_access():
     ds = xr.Dataset(
@@ -197,6 +209,7 @@ def test_shadow_base_item_access():
     )
     shadow = ShadowMap(ds)
     assert np.array_equal(shadow["test"], [1, 2, 3])
+
 
 def test_shadow_map_save_load(sample_shadow_map_dataset, tmp_path):
     shadow_map = ShadowMap(sample_shadow_map_dataset)
@@ -209,10 +222,12 @@ def test_shadow_map_save_load(sample_shadow_map_dataset, tmp_path):
     assert isinstance(loaded_map, ShadowMap)
     assert loaded_map.mode == shadow_map.mode
 
+
 def test_shadow_map_plot_edge_cases(sample_shadow_map_dataset):
     shadow_map = ShadowMap(sample_shadow_map_dataset)
     fig, ax = shadow_map.plot(levels=[0, 1, 2, 4, 8], show=False)
     plt.close(fig)
+
 
 def test_shadow_result_plot_edge_cases(sample_shadow_result_dataset):
     shadow_result = ShadowResult(sample_shadow_result_dataset)
@@ -230,6 +245,7 @@ def test_shadow_result_plot_edge_cases(sample_shadow_result_dataset):
     )
     plt.close(fig)
 
+
 def test_shadow_result_calendar_edge_cases(sample_shadow_result_dataset):
     shadow_result = ShadowResult(sample_shadow_result_dataset)
     fig, axes = shadow_result.calendar(hour_range=(6, 18), show=False)
@@ -243,6 +259,7 @@ def test_shadow_result_calendar_edge_cases(sample_shadow_result_dataset):
         match="Length of receptor_labels must match number of receptors",
     ):
         shadow_result.calendar(receptor_labels=["R1"], show=False)
+
 
 def test_collapse_methods_edge_cases(sample_shadow_map_dataset):
     ds_no_time = sample_shadow_map_dataset.isel(time=slice(0, 0))
@@ -258,12 +275,14 @@ def test_collapse_methods_edge_cases(sample_shadow_map_dataset):
     ds_with_int_var = sample_shadow_map_dataset.copy(deep=True)
 
     int_data = np.random.randint(0, 100, size=ds_with_int_var.wt.shape)
-    ds_with_int_var['int_var_wt_dependent'] = xr.DataArray(int_data, dims=['wt'], coords={'wt': ds_with_int_var.wt})
+    ds_with_int_var['int_var_wt_dependent'] = xr.DataArray(
+        int_data, dims=['wt'], coords={'wt': ds_with_int_var.wt})
     shadow_with_int_var = ShadowMap(ds_with_int_var)
     collapsed_with_int_var = shadow_with_int_var.collapse_turbine()
     assert collapsed_with_int_var.dataset.sizes["wt"] == 1
 
-    assert np.isnan(collapsed_with_int_var.dataset['int_var_wt_dependent'].values).all()
+    assert np.isnan(
+        collapsed_with_int_var.dataset['int_var_wt_dependent'].values).all()
     assert collapsed_with_int_var.dataset['int_var_wt_dependent'].dtype == float
 
     ds_invalid = sample_shadow_map_dataset.copy()
@@ -271,6 +290,7 @@ def test_collapse_methods_edge_cases(sample_shadow_map_dataset):
     shadow_invalid = ShadowMap(ds_invalid)
     with pytest.raises(ValueError):
         shadow_invalid.collapse_shadow_type()
+
 
 def test_sel_method_error_handling(sample_shadow_map_dataset):
     shadow_map = ShadowMap(sample_shadow_map_dataset)
@@ -281,6 +301,7 @@ def test_sel_method_error_handling(sample_shadow_map_dataset):
     with pytest.raises(Exception):
         shadow_map.sel(time='2025-01-01')
 
+
 def test_get_shadow_data_errors(sample_shadow_map_dataset):
     ds = sample_shadow_map_dataset.copy()
 
@@ -288,6 +309,7 @@ def test_get_shadow_data_errors(sample_shadow_map_dataset):
     shadow = ShadowMap(ds)
     with pytest.raises(KeyError):
         shadow.get_rotor_shadow()
+
 
 def test_shadow_type_conversion(complex_shadow_dataset):
     for mode in ['combined', 'both', 'rotor', 'tower']:
@@ -297,6 +319,7 @@ def test_shadow_type_conversion(complex_shadow_dataset):
         combined = shadow_mode.get_combined_shadow()
         assert isinstance(combined, xr.DataArray)
 
+
 def test_shadow_data_handling(sample_shadow_map_dataset):
     ds = sample_shadow_map_dataset.copy()
     ds['Rotor shadow'][:, 0, 0] = np.nan
@@ -304,11 +327,12 @@ def test_shadow_data_handling(sample_shadow_map_dataset):
     collapsed = shadow_nan.collapse_turbine()
     assert isinstance(collapsed, ShadowMap)
 
+
 def test_file_operations(sample_shadow_map_dataset, tmp_path):
     shadow = ShadowMap(sample_shadow_map_dataset)
 
     invalid_path = tmp_path / "nonexistent" / "test.nc"
-    with pytest.raises(Exception):  
+    with pytest.raises(Exception):
         shadow.save(invalid_path)
 
     with pytest.raises(FileNotFoundError):
@@ -316,7 +340,8 @@ def test_file_operations(sample_shadow_map_dataset, tmp_path):
 
     ds_problem_time = sample_shadow_map_dataset.copy(deep=True)
 
-    time_strs = [dt.strftime('%Y-%m-%dT%H:%M:%S') for dt in pd.to_datetime(ds_problem_time.time.values)]
+    time_strs = [dt.strftime('%Y-%m-%dT%H:%M:%S')
+                 for dt in pd.to_datetime(ds_problem_time.time.values)]
     ds_problem_time = ds_problem_time.assign_coords(time=time_strs)
     shadow_problem_time = ShadowMap(ds_problem_time)
     save_path_problem_time = tmp_path / "test_shadow_problem_time.nc"
@@ -326,17 +351,20 @@ def test_file_operations(sample_shadow_map_dataset, tmp_path):
     assert isinstance(loaded_problem_time_map, ShadowMap)
 
     ds_unparseable_time = sample_shadow_map_dataset.copy(deep=True)
-    ds_unparseable_time.coords['time'] = (('time'), ['not a time string'] * len(ds_unparseable_time.time))
+    ds_unparseable_time.coords['time'] = (
+        ('time'), ['not a time string'] * len(ds_unparseable_time.time))
     shadow_unparseable_time = ShadowMap(ds_unparseable_time)
     save_path_unparseable_time = tmp_path / "test_shadow_unparseable_time.nc"
     with pytest.raises(ValueError, match="Cannot convert time data to a serializable format"):
         shadow_unparseable_time.save(save_path_unparseable_time)
+
 
 def test_animation_error_handling(sample_shadow_map_dataset):
     shadow = ShadowMap(sample_shadow_map_dataset)
 
     with pytest.raises(Exception):
         shadow.animate(save_path="/invalid/path/anim.gif")
+
 
 def test_animate_time_processing_errors(sample_shadow_map_dataset):
     ds_renamed_time = sample_shadow_map_dataset.copy(deep=True)
@@ -367,11 +395,13 @@ def test_animate_time_processing_errors(sample_shadow_map_dataset):
     with pytest.raises(ValueError, match=r"Error processing time data: 'Invalid/Timezone'"):
         shadow_invalid_tz_attr.animate(show=False)
 
+
 def test_plot_error_handling(sample_shadow_map_dataset):
     shadow = ShadowMap(sample_shadow_map_dataset)
 
     with pytest.raises(Exception):
         shadow.plot(save_path="/invalid/path/plot.png", show=False)
+
 
 def test_calendar_validation(sample_shadow_result_dataset):
     shadow = ShadowResult(sample_shadow_result_dataset)
@@ -382,75 +412,93 @@ def test_calendar_validation(sample_shadow_result_dataset):
     with pytest.raises(ValueError):
         shadow.calendar(hour_range=(18, 6), show=False)
 
+
 def test_calendar_sunrise_sunset_edge_cases(complex_shadow_dataset):
     ds_template = complex_shadow_dataset.copy(deep=True)
 
     if len(ds_template.time) < 24:
-        new_times = pd.date_range(ds_template.time.values[0], periods=24, freq='H', tz='UTC')
-        ds_template = ds_template.reindex({'time': new_times}, method='nearest', tolerance='1D')
+        new_times = pd.date_range(
+            ds_template.time.values[0],
+            periods=24,
+            freq='H',
+            tz='UTC')
+        ds_template = ds_template.reindex(
+            {'time': new_times}, method='nearest', tolerance='1D')
 
     ds_extreme_lat = ds_template.copy(deep=True)
-    ds_extreme_lat['rec_y'] = (ds_extreme_lat.rec.dims, np.full_like(ds_extreme_lat.rec_y, 90.0))
+    ds_extreme_lat['rec_y'] = (
+        ds_extreme_lat.rec.dims, np.full_like(
+            ds_extreme_lat.rec_y, 90.0))
     shadow_extreme_lat = ShadowResult(ds_extreme_lat)
-    fig, ax = shadow_extreme_lat.calendar(show=False, hour_range=(0,23)) 
+    fig, ax = shadow_extreme_lat.calendar(show=False, hour_range=(0, 23))
     plt.close(fig)
 
     sparse_times = pd.to_datetime([
-        '2024-01-01T06:00:00Z', '2024-01-01T06:30:00Z', 
-        '2024-01-03T18:00:00Z', '2024-01-03T18:30:00Z', 
-        '2024-01-05T07:00:00Z', '2024-01-05T07:30:00Z'  
+        '2024-01-01T06:00:00Z', '2024-01-01T06:30:00Z',
+        '2024-01-03T18:00:00Z', '2024-01-03T18:30:00Z',
+        '2024-01-05T07:00:00Z', '2024-01-05T07:30:00Z'
     ])
     if len(ds_template.time) < len(sparse_times):
 
         original_times = ds_template.time.values
         padding_needed = len(sparse_times) - len(original_times)
-        padded_times = np.concatenate([
-            original_times,
-            pd.to_datetime(original_times[-1]) + pd.to_timedelta(np.arange(1, padding_needed + 1), unit='h')
-        ])
+        padded_times = np.concatenate([original_times, pd.to_datetime(
+            original_times[-1]) + pd.to_timedelta(np.arange(1, padding_needed + 1), unit='h')])
         ds_template = ds_template.reindex({'time': padded_times}, method=None)
 
-    ds_sparse_events = ds_template.reindex({'time': sparse_times}, method='nearest', tolerance='1D')
+    ds_sparse_events = ds_template.reindex(
+        {'time': sparse_times}, method='nearest', tolerance='1D')
     ds_sparse_events = ds_sparse_events.dropna(dim='time', how='all')
 
     for shadow_var_name in ["Rotor shadow", "Tower shadow", "Combined shadow"]:
         if shadow_var_name in ds_sparse_events:
 
-            ds_sparse_events[shadow_var_name] = ds_sparse_events[shadow_var_name].fillna(False).astype(bool)
+            ds_sparse_events[shadow_var_name] = ds_sparse_events[shadow_var_name].fillna(
+                False).astype(bool)
 
-    if len(ds_sparse_events.time) > 1: 
+    if len(ds_sparse_events.time) > 1:
         shadow_sparse = ShadowResult(ds_sparse_events)
         fig, ax = shadow_sparse.calendar(show=False)
         plt.close(fig)
 
-    single_day_times = pd.date_range("2024-07-01T00:00:00Z", "2024-07-01T23:59:59Z", freq="30min")
-    ds_single_day = ds_template.reindex({'time': single_day_times}, method='nearest', tolerance='1D')
+    single_day_times = pd.date_range(
+        "2024-07-01T00:00:00Z",
+        "2024-07-01T23:59:59Z",
+        freq="30min")
+    ds_single_day = ds_template.reindex(
+        {'time': single_day_times}, method='nearest', tolerance='1D')
     ds_single_day = ds_single_day.dropna(dim='time', how='all')
 
     for shadow_var_name in ["Rotor shadow", "Tower shadow", "Combined shadow"]:
         if shadow_var_name in ds_single_day:
-            ds_single_day[shadow_var_name] = ds_single_day[shadow_var_name].fillna(False).astype(bool)
+            ds_single_day[shadow_var_name] = ds_single_day[shadow_var_name].fillna(
+                False).astype(bool)
 
     if len(ds_single_day.time) > 1:
         shadow_single_day = ShadowResult(ds_single_day)
         fig, ax = shadow_single_day.calendar(show=False)
         plt.close(fig)
 
-def test_calendar_xlim_and_xlabel_logic(complex_shadow_dataset, sample_shadow_result_dataset):
-    ds_single_point_time = sample_shadow_result_dataset.isel(time=0) 
+
+def test_calendar_xlim_and_xlabel_logic(
+        complex_shadow_dataset,
+        sample_shadow_result_dataset):
+    ds_single_point_time = sample_shadow_result_dataset.isel(time=0)
     shadow_single_date = ShadowResult(ds_single_point_time)
     fig_single, axes_single_list = shadow_single_date.calendar(show=False)
 
     ax_single = axes_single_list.flatten()[0]
     xlim_single = ax_single.get_xlim()
-    single_time_val_dt = pd.to_datetime(ds_single_point_time.time.values.item()) 
+    single_time_val_dt = pd.to_datetime(
+        ds_single_point_time.time.values.item())
     expected_center_date_num = mdates.date2num(single_time_val_dt)
     assert np.isclose(xlim_single[0], expected_center_date_num - 1)
     assert np.isclose(xlim_single[1], expected_center_date_num + 1)
     plt.close(fig_single)
 
     n_rec_multi_row = 4
-    times_multi_row = pd.date_range("2024-01-01", "2024-01-03", freq="1h", tz="UTC")
+    times_multi_row = pd.date_range(
+        "2024-01-01", "2024-01-03", freq="1h", tz="UTC")
     ds_multi_row = xr.Dataset(
         data_vars={
             "Rotor shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(2, n_rec_multi_row, len(times_multi_row))).astype(bool)),
@@ -462,7 +510,7 @@ def test_calendar_xlim_and_xlabel_logic(complex_shadow_dataset, sample_shadow_re
             "src_y": (["wt"], [50.2, 50.8]),
         },
         coords={
-            "wt": [0,1],
+            "wt": [0, 1],
             "rec": np.arange(n_rec_multi_row),
             "time": times_multi_row,
         },
@@ -471,9 +519,10 @@ def test_calendar_xlim_and_xlabel_logic(complex_shadow_dataset, sample_shadow_re
     shadow_multi_row = ShadowResult(ds_multi_row)
     fig_multi_row, axes_multi_row = shadow_multi_row.calendar(show=False)
 
-    assert axes_multi_row[1,0].get_xlabel() == "Date"
-    assert axes_multi_row[0,2].get_xlabel() == "" 
+    assert axes_multi_row[1, 0].get_xlabel() == "Date"
+    assert axes_multi_row[0, 2].get_xlabel() == ""
     plt.close(fig_multi_row)
+
 
 def test_complex_calendar_scenarios(sample_shadow_result_dataset):
     ds_single = sample_shadow_result_dataset.isel(time=slice(0, 1))
@@ -481,21 +530,32 @@ def test_complex_calendar_scenarios(sample_shadow_result_dataset):
     fig_s, axes_s = shadow_single.calendar(show=False)
     plt.close(fig_s)
 
-    times_week = pd.date_range('2024-01-01', periods=7*24, freq='h', tz='UTC') 
+    times_week = pd.date_range(
+        '2024-01-01',
+        periods=7 * 24,
+        freq='h',
+        tz='UTC')
 
-    ds_week = sample_shadow_result_dataset.reindex({'time': times_week}, method='nearest')
+    ds_week = sample_shadow_result_dataset.reindex(
+        {'time': times_week}, method='nearest')
 
     ds_week.attrs.update(sample_shadow_result_dataset.attrs)
     shadow_week = ShadowResult(ds_week)
     fig_w, axes_w = shadow_week.calendar(show=False)
     plt.close(fig_w)
 
-    times_month = pd.date_range('2024-01-01', periods=60*24, freq='h', tz='UTC') 
-    ds_month = sample_shadow_result_dataset.reindex({'time': times_month}, method='nearest')
+    times_month = pd.date_range(
+        '2024-01-01',
+        periods=60 * 24,
+        freq='h',
+        tz='UTC')
+    ds_month = sample_shadow_result_dataset.reindex(
+        {'time': times_month}, method='nearest')
     ds_month.attrs.update(sample_shadow_result_dataset.attrs)
     shadow_month = ShadowResult(ds_month)
     fig_m, axes_m = shadow_month.calendar(show=False)
     plt.close(fig_m)
+
 
 def test_complex_data_operations(complex_shadow_dataset):
     ds = complex_shadow_dataset.copy()
@@ -509,23 +569,25 @@ def test_complex_data_operations(complex_shadow_dataset):
     with pytest.raises(ValueError):
         shadow_invalid.get_combined_shadow()
 
+
 def test_visualization_edge_cases(sample_shadow_result_dataset):
     shadow = ShadowResult(sample_shadow_result_dataset)
 
     ds_nan_rec = sample_shadow_result_dataset.copy(deep=True)
-    ds_nan_rec['rec_x'] = ds_nan_rec['rec_x'].where(ds_nan_rec['rec_x'] < 0) 
+    ds_nan_rec['rec_x'] = ds_nan_rec['rec_x'].where(ds_nan_rec['rec_x'] < 0)
     shadow_nan_rec = ShadowResult(ds_nan_rec)
     fig, ax = shadow_nan_rec.plot(show=False, annotate=True)
     plt.close(fig)
 
     ds_nan_src = sample_shadow_result_dataset.copy(deep=True)
-    ds_nan_src['src_x'] = ds_nan_src['src_x'].where(ds_nan_src['src_x'] < 0) 
+    ds_nan_src['src_x'] = ds_nan_src['src_x'].where(ds_nan_src['src_x'] < 0)
     shadow_nan_src = ShadowResult(ds_nan_src)
-    fig, ax = shadow_nan_src.plot(show=False, annotate=True) 
+    fig, ax = shadow_nan_src.plot(show=False, annotate=True)
     plt.close(fig)
 
-    with pytest.raises(Exception): 
+    with pytest.raises(Exception):
         shadow.plot(save_path='/invalid/path/test.png', show=False)
+
 
 def test_legend_handling(sample_shadow_result_dataset):
     shadow = ShadowResult(sample_shadow_result_dataset)
@@ -540,9 +602,11 @@ def test_legend_handling(sample_shadow_result_dataset):
     ds_no_shadow = sample_shadow_result_dataset.copy(deep=True)
 
     if "Rotor shadow" in ds_no_shadow:
-        ds_no_shadow["Rotor shadow"] = xr.full_like(ds_no_shadow["Rotor shadow"], False)
+        ds_no_shadow["Rotor shadow"] = xr.full_like(
+            ds_no_shadow["Rotor shadow"], False)
     if "Tower shadow" in ds_no_shadow:
-        ds_no_shadow["Tower shadow"] = xr.full_like(ds_no_shadow["Tower shadow"], False)
+        ds_no_shadow["Tower shadow"] = xr.full_like(
+            ds_no_shadow["Tower shadow"], False)
 
     if "Combined shadow" not in ds_no_shadow and "Rotor shadow" in ds_no_shadow:
 
@@ -553,15 +617,16 @@ def test_legend_handling(sample_shadow_result_dataset):
         tower_shadow = ds_no_shadow["Tower shadow"]
         ds_no_shadow["Combined shadow"] = xr.zeros_like(tower_shadow)
     elif "Combined shadow" in ds_no_shadow:
-        ds_no_shadow["Combined shadow"] = xr.full_like(ds_no_shadow["Combined shadow"], False)
+        ds_no_shadow["Combined shadow"] = xr.full_like(
+            ds_no_shadow["Combined shadow"], False)
 
     shadow_no_legend = ShadowResult(ds_no_shadow)
     fig_no_legend, ax_no_legend = shadow_no_legend.calendar(show=False)
-    assert len(fig_no_legend.legends) == 0 
+    assert len(fig_no_legend.legends) == 0
     plt.close(fig_no_legend)
 
     ds = sample_shadow_result_dataset.copy()
-    ds = ds.isel(wt=slice(0, 1))  
+    ds = ds.isel(wt=slice(0, 1))
     shadow_single = ShadowResult(ds)
     fig, axes = shadow_single.calendar(show=False)
     plt.close(fig)
@@ -573,13 +638,15 @@ def test_legend_handling(sample_shadow_result_dataset):
     )
     plt.close(fig)
 
+
 def test_error_conditions(sample_shadow_result_dataset):
 
     ds_missing_rec_x = sample_shadow_result_dataset.copy(deep=True)
     ds_missing_rec_x = ds_missing_rec_x.drop_vars(['rec_x'])
     shadow_invalid_coords = ShadowResult(ds_missing_rec_x)
-    with pytest.raises(KeyError): 
+    with pytest.raises(KeyError):
         shadow_invalid_coords.plot(show=False)
+
 
 def test_sel_function(sample_shadow_map_dataset):
     shadow = ShadowMap(sample_shadow_map_dataset)
@@ -595,4 +662,4 @@ def test_sel_function(sample_shadow_map_dataset):
     )
     assert len(multi_selected.dataset.time) == 3
     assert len(multi_selected.dataset.wt) == 1
-    assert set(multi_selected.dataset.dims) == set(shadow.dataset.dims) 
+    assert set(multi_selected.dataset.dims) == set(shadow.dataset.dims)
