@@ -663,3 +663,150 @@ def test_sel_function(sample_shadow_map_dataset):
     assert len(multi_selected.dataset.time) == 3
     assert len(multi_selected.dataset.wt) == 1
     assert set(multi_selected.dataset.dims) == set(shadow.dataset.dims)
+
+
+def test_animate_incomplete_arguments(sample_shadow_map_dataset):
+    shadow_map = ShadowMap(sample_shadow_map_dataset)
+
+    fig = plt.figure()
+    with pytest.raises(ValueError, match="Both fig and ax must be provided or neither"):
+        shadow_map.animate(fig=fig, ax=None, show=False)
+    plt.close(fig)
+
+
+def test_legend_with_mixed_types():
+
+    def extract_number(x):
+        return int(x.split()[-1]) if x.split()[-1].isdigit() else x
+
+    assert extract_number("Turbine 2") == 2
+    assert extract_number("Turbine 10") == 10
+    assert extract_number("Turbine A") == "Turbine A"
+
+    def safe_sort_key(x):
+        val = extract_number(x)
+
+        return (0, val) if isinstance(val, int) else (1, val)
+
+    test_keys = ["Turbine 10", "Turbine 2", "Turbine A"]
+    sorted_keys = sorted(test_keys, key=safe_sort_key)
+
+    assert sorted_keys[0] == "Turbine 2"
+    assert sorted_keys[1] == "Turbine 10"
+    assert sorted_keys[2] == "Turbine A"
+
+    test_empty = []
+    assert sorted(test_empty, key=safe_sort_key) == []
+
+    test_single = ["Turbine X"]
+    assert sorted(test_single, key=safe_sort_key) == ["Turbine X"]
+
+    times = pd.date_range(
+        "2024-01-01",
+        "2024-01-01 02:00",
+        freq="1h",
+        tz="UTC")
+
+    ds_simple = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(2, 2, len(times))).astype(bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.random.randint(0, 2, size=(2, 2, len(times))).astype(bool)),
+            "rec_x": (["rec"], [12.0, 12.01]),
+            "rec_y": (["rec"], [55.1, 55.0]),
+            "src_x": (["wt"], [12.0, 12.1]),
+            "src_y": (["wt"], [55.0, 55.1]),
+        },
+        coords={
+            "wt": [0, 1],
+            "rec": [0, 1],
+            "time": times,
+        },
+        attrs={
+            "mode": "both",
+            "freq": 1.0,
+            "tz": "UTC"
+        }
+    )
+
+    shadow_simple = ShadowResult(ds_simple)
+    fig, axes = shadow_simple.calendar(
+        turbine_labels=["Turbine 2", "Turbine 3"],
+        show=False
+    )
+    plt.close(fig)
+
+
+def test_calendar_empty_legend(sample_shadow_result_dataset):
+    ds = sample_shadow_result_dataset.copy(deep=True)
+
+    ds_zeros = ds.copy(deep=True)
+    ds_zeros["Rotor shadow"] = xr.zeros_like(ds_zeros["Rotor shadow"])
+    ds_zeros["Tower shadow"] = xr.zeros_like(ds_zeros["Tower shadow"])
+    if "Combined shadow" in ds_zeros:
+        ds_zeros["Combined shadow"] = xr.zeros_like(
+            ds_zeros["Combined shadow"])
+
+    shadow_zeros = ShadowResult(ds_zeros)
+    fig, axes = shadow_zeros.calendar(show=False)
+    plt.close(fig)
+
+
+def test_solar_position_extreme_cases(complex_shadow_dataset):
+    ds = complex_shadow_dataset.copy(deep=True)
+
+    ds_south_pole = ds.copy(deep=True)
+    ds_south_pole["rec_y"] = ds_south_pole["rec_y"] * 0 - 85.0
+
+    shadow_south_pole = ShadowResult(ds_south_pole)
+    fig, axes = shadow_south_pole.calendar(show=False)
+    plt.close(fig)
+
+    if len(ds.time) > 0:
+        ds_single_time = ds.isel(time=slice(0, 1))
+        shadow_single_time = ShadowResult(ds_single_time)
+        fig, axes = shadow_single_time.calendar(show=False)
+        plt.close(fig)
+
+
+def test_calendar_segmentation(complex_shadow_dataset):
+    ds = complex_shadow_dataset.copy(deep=True)
+
+    if len(ds.time) >= 3:
+        times = ds.time.values
+        sparse_indices = [0, len(times) // 2, len(times) - 1]
+        ds_sparse = ds.isel(time=sparse_indices)
+
+        if "Rotor shadow" in ds_sparse:
+            ds_sparse["Rotor shadow"] = ds_sparse["Rotor shadow"].astype(
+                bool) | True
+        if "Tower shadow" in ds_sparse:
+            ds_sparse["Tower shadow"] = ds_sparse["Tower shadow"].astype(
+                bool) | True
+
+        shadow_sparse = ShadowResult(ds_sparse)
+        fig, axes = shadow_sparse.calendar(show=False)
+        plt.close(fig)
+
+
+def test_integer_var_handling(sample_shadow_map_dataset):
+    ds = sample_shadow_map_dataset.copy(deep=True)
+
+    wt_size = ds.sizes["wt"]
+    ds["int_var1"] = xr.DataArray(
+        np.ones(
+            wt_size,
+            dtype=np.int32),
+        dims=["wt"])
+    ds["int_var2"] = xr.DataArray(
+        np.ones(
+            (wt_size, 2), dtype=np.int64), dims=[
+            "wt", "dummy"])
+
+    shadow = ShadowMap(ds)
+    collapsed = shadow.collapse_turbine()
+
+    assert np.isnan(collapsed.dataset["int_var1"].values).all()
+    assert collapsed.dataset["int_var1"].dtype == float
+
+    assert np.isnan(collapsed.dataset["int_var2"].values).all()
+    assert collapsed.dataset["int_var2"].dtype == float
