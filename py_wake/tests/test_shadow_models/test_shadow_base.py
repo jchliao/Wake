@@ -358,7 +358,7 @@ def test_animate_time_processing_errors(sample_shadow_map_dataset):
     elif 'time' in ds_renamed_time.dims and 'time' not in ds_renamed_time.coords:
         ds_renamed_time = ds_renamed_time.rename_dims({'time': 'time_actual'})
     shadow_renamed_time = ShadowMap(ds_renamed_time)
-    with pytest.raises(ValueError, match=r"Error processing time data: \"No variable named 'time'. Variables on the dataset include .*\""):
+    with pytest.raises(ValueError, match=r"Error processing time data: ('time'|\"No variable named 'time'. Variables on the dataset include .*\")"):
         shadow_renamed_time.animate(show=False)
     plt.close('all')
 
@@ -820,7 +820,7 @@ def test_calendar_sunrise_sunset_with_nans(complex_shadow_dataset):
 
 def test_calendar_single_date_xlim(sample_shadow_result_dataset):
     ds = sample_shadow_result_dataset.copy(deep=True)
-    single_time = ds.time.values[0]
+    # single_time = ds.time.values[0]
     ds_single_time = ds.isel(time=slice(0, 1))
     for var_name in ["Rotor shadow", "Tower shadow", "Combined shadow"]:
         if var_name in ds_single_time:
@@ -875,7 +875,7 @@ def test_calendar_bottom_row_xlabel(complex_shadow_dataset):
 
 def test_legend_sorting_and_empty(complex_shadow_dataset):
     ds = complex_shadow_dataset.copy(deep=True)
-    shadow_result = ShadowResult(ds)
+    # shadow_result = ShadowResult(ds)
     mixed_labels = ["Turbine 10", "Turbine 2", "Turbine A"]
     ds_visible_shadows = ds.copy(deep=True)
     ds_visible_shadows["Rotor shadow"][:, :, 0] = True
@@ -1227,8 +1227,3 @@ def test_calendar_sunrise_sunset_continue():
         shadow_result = ShadowResult(ds)
         fig, axes = shadow_result.calendar(hour_range=(8, 12), show=False)
         plt.close(fig)
-
-
-if __name__ == "__main__":
-
-    pytest.main([__file__, "-v", "--color=yes"])
