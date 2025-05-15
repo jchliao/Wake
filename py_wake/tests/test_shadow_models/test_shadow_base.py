@@ -443,6 +443,32 @@ def test_calendar_sunrise_sunset_edge_cases(complex_shadow_dataset):
         plt.close(fig)
 
 
+def test_calendar_sunrise_sunset_continue_coverage(
+        sample_shadow_result_dataset):
+    times = pd.date_range(
+        "2024-03-20 00:00:00", "2024-03-20 23:59:00", freq="1min", tz="UTC"
+    )
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (["wt", "rec", "time"], np.zeros((1, 1, len(times)), dtype=bool)),
+            "Tower shadow": (["wt", "rec", "time"], np.zeros((1, 1, len(times)), dtype=bool)),
+            "rec_x": (["rec"], [12.0]),
+            "rec_y": (["rec"], [55.0]),
+            "src_x": (["wt"], [12.0]),
+            "src_y": (["wt"], [55.0]),
+        },
+        coords={
+            "wt": [0],
+            "rec": [0],
+            "time": times,
+        },
+        attrs={"mode": "both", "freq": 1.0, "tz": "UTC"},
+    )
+    shadow_result = ShadowResult(ds)
+    fig, axes = shadow_result.calendar(hour_range=(10, 14), show=False)
+    plt.close(fig)
+
+
 def test_calendar_xlim_and_xlabel_logic(
         complex_shadow_dataset,
         sample_shadow_result_dataset):
