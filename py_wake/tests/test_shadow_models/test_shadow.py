@@ -648,9 +648,9 @@ def test_call_method(shadow_model):
 
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
-    n_turbines_large = 5
-    n_receptors_large = 300
-    n_times_large = 52560
+    n_turbines_large = 4
+    n_receptors_large = 1000000
+    n_times_large = 180
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
     rec_x_large = np.linspace(11.9, 12.2, n_receptors_large)
@@ -673,7 +673,7 @@ def test_memory_warning(default_time):
         dummy_sun[:, :, 2] = 0.1
         mock_solar.return_value = (dummy_sun, None)
         with pytest.warns(
-            RuntimeWarning, match="Large shadow arrays detected"
+            RuntimeWarning, match="Large shadow arrays detected!"
         ):
             sm_large.shadow_tracing(
                 rec_x_large,
