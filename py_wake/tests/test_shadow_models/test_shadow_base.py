@@ -358,19 +358,24 @@ def test_animate_time_processing_errors(sample_shadow_map_dataset):
     elif 'time' in ds_renamed_time.dims and 'time' not in ds_renamed_time.coords:
         ds_renamed_time = ds_renamed_time.rename_dims({'time': 'time_actual'})
     shadow_renamed_time = ShadowMap(ds_renamed_time)
-    with pytest.raises(ValueError, match=r"Error processing time data: .*No variable named 'time'.*"):
+    with pytest.raises(ValueError, match=r"Error processing time data: \"No variable named 'time'. Variables on the dataset include .*\""):
         shadow_renamed_time.animate(show=False)
+    plt.close('all')
+
     ds_bad_time_values = sample_shadow_map_dataset.copy(deep=True)
     bad_times = ["not a datetime string"] * len(ds_bad_time_values.time)
     ds_bad_time_values['time'] = (('time'), bad_times)
     shadow_bad_time_values = ShadowMap(ds_bad_time_values)
     with pytest.raises(ValueError, match=r"Error processing time data: Unknown datetime string format, unable to parse"):
         shadow_bad_time_values.animate(show=False)
+    plt.close('all')
+
     ds_invalid_tz_attr = sample_shadow_map_dataset.copy(deep=True)
     ds_invalid_tz_attr.attrs['tz'] = "Invalid/Timezone"
     shadow_invalid_tz_attr = ShadowMap(ds_invalid_tz_attr)
     with pytest.raises(ValueError, match=r"Error processing time data: 'Invalid/Timezone'"):
         shadow_invalid_tz_attr.animate(show=False)
+    plt.close('all')
 
 
 def test_plot_error_handling(sample_shadow_map_dataset):
@@ -1222,3 +1227,8 @@ def test_calendar_sunrise_sunset_continue():
         shadow_result = ShadowResult(ds)
         fig, axes = shadow_result.calendar(hour_range=(8, 12), show=False)
         plt.close(fig)
+
+
+if __name__ == "__main__":
+
+    pytest.main([__file__, "-v", "--color=yes"])
