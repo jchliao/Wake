@@ -1187,3 +1187,38 @@ def test_calendar_sunrise_sunset_invalid_time_mask():
     shadow_result = ShadowResult(ds)
     fig, axes = shadow_result.calendar(hour_range=(10, 14), show=False)
     plt.close(fig)
+
+
+def test_calendar_sunrise_sunset_continue():
+    times = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
+    ds = xr.Dataset(
+        data_vars={
+            "Rotor shadow": (
+                [
+                    "wt", "rec", "time"], np.random.randint(
+                    0, 2, size=(
+                        1, 1, len(times))).astype(bool)), "Tower shadow": (
+                            [
+                                "wt", "rec", "time"], np.random.randint(
+                                    0, 2, size=(
+                                        1, 1, len(times))).astype(bool)), "rec_x": (
+                                            ["rec"], [12.0]), "rec_y": (
+                                                ["rec"], [55.0]), "src_x": (
+                                                    ["wt"], [12.0]), "src_y": (
+                                                        ["wt"], [55.0]), }, coords={
+                                                            "wt": [0], "rec": [0], "time": times, }, attrs={
+            "mode": "both", "freq": 1.0, "tz": "UTC"})
+
+    def mock_solar_position(times, latitude, longitude):
+        shape = (len(latitude), len(times), 2)
+        solar_pos = np.zeros(shape)
+        celestial_coords = np.zeros(shape)
+        for i in range(len(times) - 1):
+            if i % 2 == 0:
+                celestial_coords[:, i, 1] = 5.0
+                celestial_coords[:, i + 1, 1] = -5.0
+        return solar_pos, celestial_coords
+    with patch('py_wake.shadow_models.shadow_base.solar_position', mock_solar_position):
+        shadow_result = ShadowResult(ds)
+        fig, axes = shadow_result.calendar(hour_range=(8, 12), show=False)
+        plt.close(fig)
