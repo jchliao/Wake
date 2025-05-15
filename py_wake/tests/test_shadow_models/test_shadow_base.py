@@ -595,4 +595,4 @@ def test_sel_function(sample_shadow_map_dataset):
     )
     assert len(multi_selected.dataset.time) == 3
     assert len(multi_selected.dataset.wt) == 1
-    assert set(multi_selected.dataset.dims) == set(shadow.dataset.dims)
+    assert set(multi_selected.dataset.dims) == set(shadow.dataset.dims) 
