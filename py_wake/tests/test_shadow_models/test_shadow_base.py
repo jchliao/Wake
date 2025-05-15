@@ -366,7 +366,7 @@ def test_animate_time_processing_errors(sample_shadow_map_dataset):
     bad_times = ["not a datetime string"] * len(ds_bad_time_values.time)
     ds_bad_time_values['time'] = (('time'), bad_times)
     shadow_bad_time_values = ShadowMap(ds_bad_time_values)
-    with pytest.raises(ValueError, match=r"Error processing time data: Unknown datetime string format, unable to parse"):
+    with pytest.raises(ValueError, match=r"Error processing time data: (Unknown datetime string format, unable to parse: not a datetime string|Unknown string format: not a datetime string(?: present at position 0)?)"):
         shadow_bad_time_values.animate(show=False)
     plt.close('all')
 
@@ -1227,3 +1227,8 @@ def test_calendar_sunrise_sunset_continue():
         shadow_result = ShadowResult(ds)
         fig, axes = shadow_result.calendar(hour_range=(8, 12), show=False)
         plt.close(fig)
+
+
+if __name__ == "__main__":
+
+    pytest.main([__file__, "-v", "--color=yes"])
