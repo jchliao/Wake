@@ -17,7 +17,8 @@ try:
     is_numba_available = True
 except Exception as e:
     warnings.warn(
-        f"Numba not available ({e.__class__.__name__}). Using slower NumPy implementations.",
+        f"Numba not available ({
+            e.__class__.__name__}). Using slower NumPy implementations.",
         RuntimeWarning,
     )
     is_numba_available = False
@@ -128,14 +129,21 @@ class ShadowModel:
 
     @staticmethod
     # (i:n_sources, j:n_receivers, k:n_times, l:n_dim)
-    def _calculate_rotor_shadow_batch_numpy(lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
+    def _calculate_rotor_shadow_batch_numpy(
+            lines_3d, batch_wind_dir, batch_sun_vectors, src_D):
         denom = np.einsum("kl, ikl -> ik", batch_wind_dir, batch_sun_vectors)
         epsilon = 1e-8
         denom = np.where(denom == 0, epsilon, denom)
         si = (-np.einsum("ijl, kl -> ijk", lines_3d,
               batch_wind_dir) / denom[:, np.newaxis, :])
-        Psi_minus_center = (lines_3d[:, :, np.newaxis, :] + si[...,
-                            np.newaxis] * batch_sun_vectors[:, np.newaxis, :, :])
+        Psi_minus_center = (lines_3d[:,
+                                     :,
+                                     np.newaxis,
+                                     :] + si[...,
+                                             np.newaxis] * batch_sun_vectors[:,
+                                                                             np.newaxis,
+                                                                             :,
+                                                                             :])
         squared_distances = np.sum(Psi_minus_center**2, axis=-1)
         radius_squared = (src_D[:, np.newaxis, np.newaxis] / 2) ** 2
         mask = squared_distances <= radius_squared
@@ -186,7 +194,11 @@ class ShadowModel:
         return result
 
     @staticmethod
-    def _calculate_tower_shadow_batch_numpy(lines_3d, sun_vectors_batch, tower_diameter, tower_height):
+    def _calculate_tower_shadow_batch_numpy(
+            lines_3d,
+            sun_vectors_batch,
+            tower_diameter,
+            tower_height):
         sun_perp = np.stack([-sun_vectors_batch[..., 1], sun_vectors_batch[..., 0],
                             np.zeros_like(sun_vectors_batch[..., 0]),], axis=-1,)
         sun_perp_norm = np.linalg.norm(
@@ -218,7 +230,11 @@ class ShadowModel:
 
     @staticmethod
     @jit(nopython=True, parallel=True, fastmath=True)
-    def _calculate_tower_shadow_batch_numba(lines_3d, sun_vectors_batch, tower_diameters, tower_heights):
+    def _calculate_tower_shadow_batch_numba(
+            lines_3d,
+            sun_vectors_batch,
+            tower_diameters,
+            tower_heights):
         """Calculate tower shadows using Numba optimization."""
         n_sources, n_receivers, _ = lines_3d.shape
         n_times = sun_vectors_batch.shape[1]
@@ -252,15 +268,30 @@ class ShadowModel:
                     tower_to_intersect_z = t_val * sun_vector[2] - line[2]
 
                     local_y_squared = (
-                        tower_to_intersect_x * tower_to_intersect_x + tower_to_intersect_y * tower_to_intersect_y)
+                        tower_to_intersect_x *
+                        tower_to_intersect_x +
+                        tower_to_intersect_y *
+                        tower_to_intersect_y)
 
-                    if (local_y_squared <= tower_radii_squared[k] and tower_to_intersect_z >= -tower_heights[k] and tower_to_intersect_z <= 0):
+                    if (
+                            local_y_squared <= tower_radii_squared[k] and tower_to_intersect_z >= -
+                            tower_heights[k] and tower_to_intersect_z <= 0):
                         result[k, i, t] = True
 
         return result
 
     def shadow_tracing(
-            self, rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode: str = "both", verbose: bool = True, time_batch_size: int = 1000, receptor_batch_size: int = 5000, turbine_batch_size: int = 10):
+            self,
+            rec_x,
+            rec_y,
+            rec_z,
+            wind_dir,
+            sun_vectors,
+            mode: str = "both",
+            verbose: bool = True,
+            time_batch_size: int = 1000,
+            receptor_batch_size: int = 5000,
+            turbine_batch_size: int = 10):
         """
         Calculate shadow presence with efficient multi-dimensional batching.
 
@@ -326,7 +357,8 @@ class ShadowModel:
             len(receptor_batches) * len(turbine_batches)
 
         with tqdm(total=total_batches, desc="Processing shadow batches", disable=not verbose) as pbar:
-            for ((t_start, t_end), (r_start, r_end), (s_start, s_end)) in itertools.product(time_batches, receptor_batches, turbine_batches):
+            for ((t_start, t_end), (r_start, r_end), (s_start, s_end)) in itertools.product(
+                    time_batches, receptor_batches, turbine_batches):
 
                 time_slice = slice(t_start, t_end)
                 r_slice = slice(r_start, r_end)
@@ -341,21 +373,31 @@ class ShadowModel:
                 batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
-                if (mode.lower() in ["rotor", "both", "combined"] and rotor_shadow is not None):
+                if (mode.lower() in ["rotor", "both",
+                                     "combined"] and rotor_shadow is not None):
                     calculator = (
                         self._calculate_rotor_shadow_batch_numba if self.use_numba else self._calculate_rotor_shadow_batch_numpy)
                     rotor_shadow[s_slice, r_slice, time_slice] = calculator(
                         batch_lines_3d, batch_wind_dir, batch_sun_vectors, self.turbine_diameter)
 
-                if (mode.lower() in ["tower", "both", "combined"] and tower_shadow is not None):
+                if (mode.lower() in ["tower", "both",
+                                     "combined"] and tower_shadow is not None):
                     calculator = (
                         self._calculate_tower_shadow_batch_numba if self.use_numba else self._calculate_tower_shadow_batch_numpy)
-                    tower_shadow[s_slice, r_slice, time_slice] = calculator(
-                        batch_lines_3d, batch_sun_vectors, self.tower_diameter, self.src_h[s_slice]if hasattr(self.src_h, "__len__")else self.src_h)
+                    tower_shadow[s_slice,
+                                 r_slice,
+                                 time_slice] = calculator(batch_lines_3d,
+                                                          batch_sun_vectors,
+                                                          self.tower_diameter,
+                                                          self.src_h[s_slice]if hasattr(self.src_h,
+                                                                                        "__len__")else self.src_h)
 
                 pbar.update(1)
                 pbar.set_description(
-                    f"Processing: time {t_start+1}-{t_end}/{n_times}, "f"receptors {r_start+1}-{r_end}/{n_receptors}, " f"turbines {s_start+1}-{s_end}/{n_turbines}")
+                    f"Processing: time {
+                        t_start + 1}-{t_end}/{n_times}, "f"receptors {
+                        r_start + 1}-{r_end}/{n_receptors}, " f"turbines {
+                        s_start + 1}-{s_end}/{n_turbines}")
 
         new_shape = (n_turbines,) + original_shape + (n_times,)
         if rotor_shadow is not None:
@@ -372,7 +414,8 @@ class ShadowModel:
         size_gb = array_size / (1024**3) * n_arrays
         if size_gb > self.memory_warning_limit:  # Warning threshold of 1GB
             warnings.warn(
-                f"Large shadow arrays detected! The shadow array will use {size_gb:.2f} GB of memory.", RuntimeWarning)
+                f"Large shadow arrays detected! The shadow array will use {
+                    size_gb:.2f} GB of memory.", RuntimeWarning)
 
     def _get_grid(self, grid):
         if grid is None:
@@ -521,8 +564,13 @@ class ShadowModel:
             return ShadowMap(dataset)
 
     def __call__(
-        self, rec_x, rec_y, rec_h, rec_crs, mode: str = "both", verbose: bool = True
-    ):
+            self,
+            rec_x,
+            rec_y,
+            rec_h,
+            rec_crs,
+            mode: str = "both",
+            verbose: bool = True):
         rec_x = np.atleast_1d(rec_x)
         rec_y = np.atleast_1d(rec_y)
         rec_h = np.ones_like(rec_x) * rec_h
@@ -536,8 +584,7 @@ class ShadowModel:
             *self.src_converter.get_zone())
 
         rotor_shadow, tower_shadow = self.shadow_tracing(
-            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, verbose
-        )
+            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, verbose)
         return rotor_shadow, tower_shadow
 
 
@@ -558,11 +605,27 @@ def main():
                           for k in ["wd", "ws", "ws_std"]]
         ti = np.minimum(ws_std / ws, 0.5)
         time_stamp = pd.date_range(
-            "2024-12-01 12:00:00", "2024-12-01 23:59:59", freq="min", tz="Europe/Copenhagen")
+            "2024-12-01 12:00:00",
+            "2024-12-01 23:59:59",
+            freq="min",
+            tz="Europe/Copenhagen")
         ws = np.ones(len(time_stamp)) * 10
         wd = np.random.uniform(0, 0, len(time_stamp))
-        wt = WindTurbine(name="test", diameter=100, hub_height=200, powerCtFunction=CubePowerSimpleCt(ws_cutin=3, ws_cutout=25,
-                                                                                                      ws_rated=12, power_rated=2000, power_unit="kW", ct=8 / 9, additional_models=[],), tower_diameter=np.array([100]))
+        wt = WindTurbine(
+            name="test",
+            diameter=100,
+            hub_height=200,
+            powerCtFunction=CubePowerSimpleCt(
+                ws_cutin=3,
+                ws_cutout=25,
+                ws_rated=12,
+                power_rated=2000,
+                power_unit="kW",
+                ct=8 / 9,
+                additional_models=[],
+            ),
+            tower_diameter=np.array(
+                [100]))
 
         x, y = [12, 11.99, 11.985], [55, 55.01, 54.99]
         f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064,
@@ -574,8 +637,12 @@ def main():
         wds = np.linspace(0, 360, len(f), endpoint=False)
         ti = 0.1
 
-        site = XRSite(ds=xr.Dataset(
-            data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}))
+        site = XRSite(
+            ds=xr.Dataset(
+                data_vars={
+                    "WS": 10, "P": (
+                        "wd", f), "TI": ti}, coords={
+                    "wd": wds}))
 
         wf_model = Bastankhah_PorteAgel_2014(site, wt, k=0.0324555)
         sim_res_time = wf_model(
@@ -592,8 +659,19 @@ def main():
         rec_crs = "EPSG:4326"
         mode = "combined"
 
-        res = sm.run(grid=XYGrid(x=np.linspace(11.99, 12.01, 100), y=np.linspace(
-            54.99, 55.01, 100), h=0), rec_crs=rec_crs, mode=mode)
+        res = sm.run(
+            grid=XYGrid(
+                x=np.linspace(
+                    11.99,
+                    12.01,
+                    100),
+                y=np.linspace(
+                    54.99,
+                    55.01,
+                    100),
+                h=0),
+            rec_crs=rec_crs,
+            mode=mode)
 
         anim = res.sel().animate(show=True)
 
