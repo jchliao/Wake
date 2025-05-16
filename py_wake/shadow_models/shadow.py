@@ -12,15 +12,11 @@ from py_wake.shadow_models.suncalc import solar_position
 from py_wake.shadow_models.utm_converter import CoordinateConverter
 
 try:
-    from numba import jit, prange
-
     is_numba_available = True
+    from numba import jit, prange
 except Exception as e:
     warnings.warn(
-        f"Numba not available ({
-            e.__class__.__name__}). Using slower NumPy implementations.",
-        RuntimeWarning,
-    )
+        f"Numba not available ({e.__class__.__name__}). Using slower NumPy implementations.", RuntimeWarning)
     is_numba_available = False
 
     def jit(*args, **kwargs):
@@ -630,10 +626,7 @@ def main():
         x, y = [12, 11.99, 11.985], [55, 55.01, 54.99]
         f = [0.036, 0.039, 0.052, 0.07, 0.084, 0.064,
              0.086, 0.118, 0.152, 0.147, 0.1, 0.052]
-        A = [9.177, 9.782, 9.532, 9.91, 10.043, 9.594,
-             9.584, 10.515, 11.399, 11.687, 11.637, 10.088]
-        k = [2.393, 2.447, 2.412, 2.592, 2.756, 2.596,
-             2.584, 2.549, 2.471, 2.607, 2.627, 2.326]
+
         wds = np.linspace(0, 360, len(f), endpoint=False)
         ti = 0.1
 
@@ -673,11 +666,9 @@ def main():
             rec_crs=rec_crs,
             mode=mode)
 
-        anim = res.sel().animate(show=True)
+        res.sel().animate(show=True)
 
         res.plot(cmap="jet", norm=LogNorm())
-        start = pd.Timestamp("2024-02-03 12:20:00", tz="Europe/Copenhagen")
-        end = pd.Timestamp("2024-02-03 12:30:00", tz="Europe/Copenhagen")
 
         rec_x, rec_y = [12.015, 12.0], [54.995, 55.005]
         res = sm.run(grid=Points(x=rec_x, y=rec_y, h=[0, 0]), mode=mode)
