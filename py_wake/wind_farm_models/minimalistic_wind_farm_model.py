@@ -61,6 +61,56 @@ class MinimalisticPredictionModel():
         self.f = 2 * omega * np.sin(np.deg2rad(latitude))
         self.correction_factor = correction_factor
 
+    def get_args(self, Area, Nturb, D, Pg):
+        # Mean spacing between wt in diameters, eq 8
+        S = np.sqrt(Area) / (D * (np.sqrt(Nturb) - 1))
+
+        # Rated wind speed [m/s], eq 4
+        Ur = (8 * Pg / (1.225 * np.pi * D**2 * self.CP))**(1 / 3)
+
+        Ur = (8 * Pg / (1.25 * np.pi * D**2 * self.CP))**(1 / 3)
+
+        # Power modeled as P = alpha * U^3 + beta, eq 1
+        alpha = Pg / (Ur**3 - self.Uin**3)  # [(m/s)^-3] eq 2
+        beta = -Pg * self.Uin**3 / (Ur**3 - self.Uin**3)  # [-], eq 2
+
+        return S, Ur, alpha, beta
+
+    def get_eps_function(self, D, S, CT, H, z0, Aw, kw, Ur, Astar=2, Bstar=.85):
+        kappa = 0.4  # [-] Von Karman constant
+
+        # factor defined by Frandsen, should be used instead of f in eq 13 and 19 (typos in paper)
+        fm = self.f * np.exp(Astar)
+        delta = np.log(H / z0)  # eq 19
+
+        Uh0 = Aw * gamma(1 + 1 / kw)  # [m/s] Mean velocity at hub height
+        Ctau = np.pi * CT / (8 * S * S)  # [-] Wake parameter, rotor ct smeared on WT area
+
+        # Geostrophic wind speed
+        G_last = Uh0
+        for n in range(10):
+            G = Uh0 * (1 + np.log(G_last / (fm * H)) / delta)
+            dG = abs(G - G_last)
+            if dG < 1e-5:
+                break
+            G_last = G
+
+        gam = np.log(G / (fm * H * Bstar))  # eq 19
+
+        # Mean velocity at hub height without wake effects from geostrophic wind
+        Uh0 = G / (1 + gam / kappa * np.sqrt((kappa / delta)**2))  # eq 13, ct=0
+
+        # Mean velocity at hub height with wake effects
+        z0_lo = z0  # / (1 - D / (2 * H))**(nu / (1 + nu))  # ???
+        Uh = G / (1 + gam * np.sqrt(Ctau + (kappa / np.log(H / z0_lo))**2) / kappa)
+
+        def eps(Uf):
+            # eq 18. The paper states 3/2 instead of 3.2 which is a typo
+            # eq 18 should be a function epsilon2(Uh)= ..., as Uh is either Ur (=eps1) or Uout
+            # here Uh is replaced with Uf to avoid confusion with Uh(mean ws at hub height)
+            return (1 + gam / delta) / (1 + gam / kappa * np.sqrt(Ctau * (Ur / Uf)**3.2 + (kappa / delta)**2))
+        return eps, Uh0, Uh
+
     def predict(self, Pg, CT, D, H, z0, Aw, kw, Nturb, Area):
         """
         Inputs:
@@ -79,46 +129,17 @@ class MinimalisticPredictionModel():
             ws_eff - [m/s] Effective mean wind speed including wakes
         """
 
-        kappa = 0.4  # [-] Von Karman constant
         Uin, Uout = self.Uin, self.Uout
 
-        # factor defined by Frandsen, should be used instead of f in eq 13 and 19 (typos in paper)
-        fm = self.f * np.exp(4)
-        delta = np.log(H / z0)  # eq 19
-
-        # Mean spacing between wt in diameters, eq 8
-        S = np.sqrt(Area) / (D * (np.sqrt(Nturb) - 1))
-
-        # Rated wind speed [m/s], eq 4
-        Ur = (8 * Pg / (1.225 * np.pi * D**2 * self.CP))**(1 / 3)
-
-        # Power modeled as P = alpha * U^3 + beta, eq 1
-        alpha = Pg / (Ur**3 - Uin**3)  # [(m/s)^-3] eq 2
-        beta = -Pg * Uin**3 / (Ur**3 - Uin**3)  # [-], eq 2
+        S, Ur, alpha, beta = self.get_args(Area, Nturb, D, Pg)
 
         Uh0 = Aw * gamma(1 + 1 / kw)  # [m/s] Mean velocity at hub height
-        Ctau = np.pi * CT / (8 * S * S)  # [-] Wake parameter, rotor ct smeared on WT area
-        nu = np.sqrt(0.5 * Ctau) * D / (kappa**2 * H) * delta  # [-] wake eddy viscosity
 
         # Finite-size wind farm corrrection, section 2.5
         correction_factor = self.correction_factor
         if hasattr(correction_factor, '__call__'):
             correction_factor = correction_factor(Uh0, S, Nturb)
         Nfree = correction_factor * np.sqrt(Nturb)  # Number of wt exposed to the free wind
-
-        # Geostrophic wind speed
-        G_last = Uh0
-        for n in range(10):
-            G = Uh0 * (1 + np.log(G_last / (fm * H)) / delta)
-            dG = abs(G - G_last)
-            if dG < 1e-5:
-                break
-            G_last = G
-
-        gam = np.log(G / (fm * H))  # eq 19
-
-        # Mean velocity at hub height without wake effects from geostrophic wind
-        Uh0 = G / (1 + gam / kappa * np.sqrt((kappa / delta)**2))  # eq 13, ct=0
 
         # Power without wake effects, eq 16 modified by
         # - add gamma(1 + 3 / kw) to cancel out normalization in scipy's gammainc
@@ -130,14 +151,9 @@ class MinimalisticPredictionModel():
 
         P_y = get_Py(Aw, Aw)
 
-        # Mean velocity at hub height with wake effects
-        z0_lo = z0  # / (1 - D / (2 * H))**(nu / (1 + nu))  # ???
-        Uh = G / (1 + gam * np.sqrt(Ctau + (kappa / np.log(H / z0_lo))**2) / kappa)
-
-        # eq 18. The paper states 3/2 instead of 3.2 which is either a typo or an initial guess
-        # eps2 corresponds to eps(Uout) in paper and eps2(Ur)=eps1
-        eps1 = (1 + gam / delta) / (1 + gam / kappa * np.sqrt(Ctau + (kappa / delta)**2))
-        eps2 = (1 + gam / delta) / (1 + gam / kappa * np.sqrt(Ctau * (Ur / Uh)**3.2 + (kappa / delta)**2))
+        eps_func, Uh0, Uh = self.get_eps_function(D, S, CT, H, z0, Aw, kw, Ur)
+        eps1 = eps_func(Ur)
+        eps2 = eps_func(Uout)
 
         # Power production with wake effects
         P_WFy = get_Py(eps1 * Aw, eps2 * Aw)
