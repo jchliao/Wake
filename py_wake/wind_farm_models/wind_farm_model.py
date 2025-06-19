@@ -182,8 +182,8 @@ class WindFarmModel(ABC):
         WS_eff_ilk, TI_eff_ilk, power_ilk, ct_ilk, localWind, kwargs_ilk
         """
         if isinstance(time, Iterable) and (
-            len(ws if ws is not None else []) != len(time)
-            or len(wd if wd is not None else []) != len(time)
+            len(ws if ws is not None else []) != len(time) or
+            len(wd if wd is not None else []) != len(time)
         ):  # avoid redundant passing wd & ws for time series sites
             wd = np.zeros(len(time))
             ws = np.zeros(len(time))
@@ -880,9 +880,9 @@ class SimulationResult(xr.Dataset):
                             (softmax_base ** (loads_siilk / f[:, na, na, na, na])).sum(
                                 1
                             )
-                        )
-                        / np.log(softmax_base)
-                        * f[:, na, na, na]
+                        ) /
+                        np.log(softmax_base) *
+                        f[:, na, na, na]
                     )
 
             if "time" in self.dims:
@@ -933,8 +933,8 @@ class SimulationResult(xr.Dataset):
                 ds["P"] = self.P
                 t_flowcase = ds.P * 3600 * 24 * 365 * lifetime_years
                 ds["LDEL"] = (
-                    (t_flowcase * (ds.DEL / f) ** ds.m).sum(("wd", "ws"))
-                    / n_eq_lifetime
+                    (t_flowcase * (ds.DEL / f) ** ds.m).sum(("wd", "ws")) /
+                    n_eq_lifetime
                 ) ** (1 / ds.m) * f
             ds.LDEL.attrs["description"] = (
                 "Lifetime (%d years) equivalent loads, n_eq_L=%d"
