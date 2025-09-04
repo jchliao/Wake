@@ -129,9 +129,9 @@ class ShadowModel:
         prec_dot_ntur = prec_x * wind_x_exp + prec_y * wind_y_exp + prec_z * wind_z_exp
 
         nsun_dot_ntur = (
-            sun_x * wind_x[jnp.newaxis, :]
-            + sun_y * wind_y[jnp.newaxis, :]
-            + sun_z * wind_z[jnp.newaxis, :]
+            sun_x * wind_x[jnp.newaxis, :] +
+            sun_y * wind_y[jnp.newaxis, :] +
+            sun_z * wind_z[jnp.newaxis, :]
         )
 
         epsilon = jnp.finfo(nsun_dot_ntur.dtype).eps * 100
@@ -178,9 +178,9 @@ class ShadowModel:
         prec_x, prec_y, prec_z = jnp.moveaxis(prec, -1, 0)
 
         prec_dot_ntur = (
-            prec_x * ntur_x[:, jnp.newaxis, :]
-            + prec_y * ntur_y[:, jnp.newaxis, :]
-            + prec_z * ntur_z[:, jnp.newaxis, :]
+            prec_x * ntur_x[:, jnp.newaxis, :] +
+            prec_y * ntur_y[:, jnp.newaxis, :] +
+            prec_z * ntur_z[:, jnp.newaxis, :]
         )
 
         nsun_dot_ntur = sun_x * ntur_x + sun_y * ntur_y + sun_z_clipped * ntur_z
@@ -323,8 +323,8 @@ class ShadowModel:
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
                 if (
-                    mode.lower() in ["rotor", "both", "combined"]
-                    and rotor_shadow is not None
+                    mode.lower() in ["rotor", "both", "combined"] and
+                    rotor_shadow is not None
                 ):
                     rotor_shadow[s_slice, r_slice, time_slice] = (
                         self._calculate_rotor_shadow_batch(
@@ -336,8 +336,8 @@ class ShadowModel:
                     )
 
                 if (
-                    mode.lower() in ["tower", "both", "combined"]
-                    and tower_shadow is not None
+                    mode.lower() in ["tower", "both", "combined"] and
+                    tower_shadow is not None
                 ):
                     tower_shadow[s_slice, r_slice, time_slice] = (
                         self._calculate_tower_shadow_batch(
