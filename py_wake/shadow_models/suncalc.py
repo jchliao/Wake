@@ -124,7 +124,7 @@ def main():
         import matplotlib.pyplot as plt
 
         time_series = pd.date_range(
-            "2024-01-01 12:00:00", "2024-01-01 12:30:00", freq="min", tz="Europe/Copenhagen"
+            "2024-01-01 00:00:00", "2024-01-01 23:59:00", freq="15 min", tz="Europe/Copenhagen"
         )
         solar_vector, celestial_coord = solar_position(time_series, [55], [12])
 

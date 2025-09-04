@@ -25,21 +25,19 @@ class ShadowModel:
         tower_diameter,
         time,
         wind_direction,
+        rotor_offset=None,
         src_crs="EPSG:4326",
         elevation_function=lambda x, y: np.zeros(np.shape(x)),
     ):
         """
         Model for calculating shadow flicker from wind turbines.
 
-        Calculates rotor and tower shadows based on turbine positions,
-        sun position and wind direction.
-
         Parameters
         ----------
         src_x : array-like
-            X coordinates of turbines
+            X coordinates of turbine tower centers
         src_y : array-like
-            Y coordinates of turbines
+            Y coordinates of turbine tower centers
         src_h : array-like
             Hub heights of turbines
         src_crs : str
@@ -52,9 +50,12 @@ class ShadowModel:
             Timestamps for shadow calculation
         wind_direction : array-like
             Wind direction angles in degrees
+        rotor_offset : float or array-like or None, optional
+            Distance between tower center and rotor center in meters.
+            If None, defaults to tower_diameter/2.
         elevation_function : callable, optional
-            Function to calculate terrain elevation, by default returns zero
-            elevation
+            Function to calculate terrain elevation
+
         """
         self.elevation_function = elevation_function
         self.src_x, self.src_y = src_x, src_y
@@ -63,18 +64,27 @@ class ShadowModel:
                 "Only EPSG:4326 is currently supported for turbine positions"
             )
         self.src_crs = src_crs
-        self.src_converter = CoordinateConverter(
-            self.src_x, self.src_y, self.src_crs)
         self.turbine_diameter = np.zeros_like(src_x) + turbine_diameter
         self.tower_diameter = np.zeros_like(src_x) + tower_diameter
         self.src_h = np.zeros_like(src_x) + src_h
         self.time = pd.DatetimeIndex(time)
+        self.wind_dir_deg = np.asarray(wind_direction)
+
+        self.rotor_offset = self.tower_diameter / \
+            2 if rotor_offset is None else np.full_like(src_x, rotor_offset)
+
+        self.wind_dir_rad = np.radians(self.wind_dir_deg)
+
+        self.src_converter = CoordinateConverter(
+            self.src_x, self.src_y, self.src_crs)
+        self.src_z = self.elevation_function(
+            self.src_x, self.src_y) + self.src_h
 
         if self.time.tz is None:
             self.time = self.time.tz_localize("UTC")
 
         if len(self.time) > 1:
-            time_diffs = np.diff(time)
+            time_diffs = np.diff(self.time)
             # All samples are consistent
             if not np.all(time_diffs == time_diffs[0]):
                 raise ValueError(
@@ -87,22 +97,21 @@ class ShadowModel:
             self.freq = 3600 / seconds
         else:
             self.freq = np.inf
-        self.wind_direction_angles = wind_direction
+
         self.turbine_dir_vector = np.column_stack(
             (
-                -np.sin(np.radians(self.wind_direction_angles)),
-                -np.cos(np.radians(self.wind_direction_angles)),
-                np.zeros_like(self.wind_direction_angles),
+                -np.sin(self.wind_dir_rad),
+                -np.cos(self.wind_dir_rad),
+                np.zeros_like(self.wind_dir_rad),
             )
         )
-        self.src_z = elevation_function(src_x, src_y) + self.src_h
 
         if np.any(self.src_h < self.turbine_diameter / 2):
             raise ValueError(
                 "Rotor hub height cannot be less than half the rotor diameter!"
             )
 
-        self.n_src = len(src_x)
+        self.n_src = len(self.src_x)
         self.memory_warning_limit = 1  # GB
 
     @staticmethod
@@ -119,8 +128,7 @@ class ShadowModel:
         wind_y = wind_dir_batch[:, 1]
         wind_z = wind_dir_batch[:, 2]
 
-        prec = lines_3d[:, :, jnp.newaxis, :]
-        prec_x, prec_y, prec_z = jnp.moveaxis(prec, -1, 0)
+        prec_x, prec_y, prec_z = jnp.moveaxis(lines_3d, -1, 0)
 
         wind_x_exp = wind_x[jnp.newaxis, jnp.newaxis, :]
         wind_y_exp = wind_y[jnp.newaxis, jnp.newaxis, :]
@@ -128,11 +136,7 @@ class ShadowModel:
 
         prec_dot_ntur = prec_x * wind_x_exp + prec_y * wind_y_exp + prec_z * wind_z_exp
 
-        nsun_dot_ntur = (
-            sun_x * wind_x[jnp.newaxis, :] +
-            sun_y * wind_y[jnp.newaxis, :] +
-            sun_z * wind_z[jnp.newaxis, :]
-        )
+        nsun_dot_ntur = sun_x * wind_x + sun_y * wind_y + sun_z * wind_z
 
         epsilon = jnp.finfo(nsun_dot_ntur.dtype).eps * 100
         nsun_dot_ntur = jnp.where(
@@ -144,7 +148,7 @@ class ShadowModel:
         factor = prec_dot_ntur / nsun_dot_ntur[:, jnp.newaxis, :]
 
         sun_expanded = sun_vectors_batch[:, jnp.newaxis, :, :]
-        p_star = prec - factor[..., jnp.newaxis] * sun_expanded
+        p_star = lines_3d - factor[..., jnp.newaxis] * sun_expanded
 
         distance = jnp.linalg.norm(p_star, axis=-1)
 
@@ -167,23 +171,16 @@ class ShadowModel:
 
         sun_z_clipped = jnp.maximum(sun_z, 0)
 
-        sun_xy_norm = jnp.sqrt(sun_x**2 + sun_y**2)
-        sun_xy_norm = jnp.where(sun_xy_norm < 1e-10, 1.0, sun_xy_norm)
+        sun_xy_norm = jnp.where(
+            jnp.sqrt(sun_x**2 + sun_y**2) < 1e-10, 1.0, jnp.sqrt(sun_x**2 + sun_y**2))
+        ntur_x, ntur_y = sun_x / sun_xy_norm, sun_y / sun_xy_norm
 
-        ntur_x = sun_x / sun_xy_norm
-        ntur_y = sun_y / sun_xy_norm
-        ntur_z = jnp.zeros_like(ntur_x)
+        prec_x, prec_y, prec_z = jnp.moveaxis(lines_3d, -1, 0)
 
-        prec = lines_3d[:, :, jnp.newaxis, :]
-        prec_x, prec_y, prec_z = jnp.moveaxis(prec, -1, 0)
+        prec_dot_ntur = (prec_x * ntur_x[:, jnp.newaxis, :] +
+                         prec_y * ntur_y[:, jnp.newaxis, :])
 
-        prec_dot_ntur = (
-            prec_x * ntur_x[:, jnp.newaxis, :] +
-            prec_y * ntur_y[:, jnp.newaxis, :] +
-            prec_z * ntur_z[:, jnp.newaxis, :]
-        )
-
-        nsun_dot_ntur = sun_x * ntur_x + sun_y * ntur_y + sun_z_clipped * ntur_z
+        nsun_dot_ntur = sun_x * ntur_x + sun_y * ntur_y
 
         epsilon = jnp.finfo(nsun_dot_ntur.dtype).eps * 100
         nsun_dot_ntur_safe = jnp.where(
@@ -197,7 +194,7 @@ class ShadowModel:
         sun_clipped = jnp.stack([sun_x, sun_y, sun_z_clipped], axis=-1)
         sun_expanded = sun_clipped[:, jnp.newaxis, :, :]
 
-        p_star = prec - factor[..., jnp.newaxis] * sun_expanded
+        p_star = lines_3d - factor[..., jnp.newaxis] * sun_expanded
         p_star_x, p_star_y, p_star_z = jnp.moveaxis(p_star, -1, 0)
 
         horizontal_distance = jnp.sqrt(p_star_x**2 + p_star_y**2)
@@ -267,8 +264,15 @@ class ShadowModel:
 
         n_times = sun_vectors.shape[1]
         src_x, src_y, _, _ = self.src_converter.to_utm()
-        n_turbines = len(src_x)
-        n_receptors = len(rec_x)
+
+        wind_rad = self.wind_dir_rad
+        rotor_dx = self.rotor_offset[:, None] * np.sin(wind_rad)[None, :]
+        rotor_dy = self.rotor_offset[:, None] * np.cos(wind_rad)[None, :]
+
+        src_x = src_x[:, None] + rotor_dx
+        src_y = src_y[:, None] + rotor_dy
+
+        n_turbines, n_receptors = src_x.shape[0], len(rec_x)
 
         self.result_size_check(n_times, n_turbines, n_receptors, mode)
 
@@ -282,7 +286,8 @@ class ShadowModel:
                 (n_turbines, n_receptors, n_times), dtype=np.bool_)
 
         all_rec_coords = np.column_stack((rec_x, rec_y, rec_z))
-        all_src_coords = np.column_stack((src_x, src_y, self.src_z))
+        all_src_coords = np.stack([src_x, src_y, np.broadcast_to(
+            self.src_z[:, None], src_x.shape)], axis=-1)
 
         time_batches = [
             (t, min(t + time_batch_size, n_times))
@@ -315,11 +320,12 @@ class ShadowModel:
 
                 batch_wind_dir = wind_dir[time_slice]
                 batch_sun_vectors = sun_vectors[:, time_slice]
-                batch_rec_coords = all_rec_coords[r_start:r_end]
-                batch_src_coords = all_src_coords[s_start:s_end]
+                batch_rec_coords = all_rec_coords[r_slice]
+                batch_src_coords = all_src_coords[s_slice, time_slice]
 
-                batch_src_reshaped = batch_src_coords.reshape(-1, 1, 3)
-                batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
+                batch_src_reshaped = batch_src_coords[:, np.newaxis, :, :]
+                batch_rec_reshaped = batch_rec_coords[np.newaxis,
+                                                      :, np.newaxis, :]
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
                 if (
