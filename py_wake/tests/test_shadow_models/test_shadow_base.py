@@ -198,7 +198,6 @@ def test_rotor_offset_functionality():
     """Test that rotor offset parameter works correctly"""
     time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
 
-    # Test with default rotor offset (tower_diameter/2)
     sm_default = ShadowModel(
         src_x=[12.0],
         src_y=[55.0],
@@ -209,7 +208,6 @@ def test_rotor_offset_functionality():
         wind_direction=[0] * 25,
     )
 
-    # Test with custom rotor offset
     sm_custom = ShadowModel(
         src_x=[12.0],
         src_y=[55.0],
@@ -221,19 +219,13 @@ def test_rotor_offset_functionality():
         rotor_offset=15,  # 15 meter offset
     )
 
-    # Rotor positions should be different
     assert not np.allclose(sm_default.src_x, sm_custom.src_x) or not np.allclose(
         sm_default.src_y, sm_custom.src_y)
 
-    # Check that default offset is tower_diameter/2 (5m for 10m diameter)
-    expected_default_y = 55.0 + 5.0  # North offset
     assert abs(sm_default.src_y[0] - 55.0) > 4.5  # Should be close to 5m
 
-    # Check that custom offset is used (15m)
-    expected_custom_y = 55.0 + 15.0  # North offset
     assert abs(sm_custom.src_y[0] - 55.0) > 14.5  # Should be close to 15m
 
-    # Test with different wind direction
     sm_east = ShadowModel(
         src_x=[12.0],
         src_y=[55.0],
@@ -241,22 +233,18 @@ def test_rotor_offset_functionality():
         turbine_diameter=100,
         tower_diameter=10,
         time=time,
-        wind_direction=[90] * 25,  # East wind
+        wind_direction=[90] * 25,
         rotor_offset=10,
     )
 
-    # With 90° wind, rotor should be offset in X direction
-    # X offset from original position
     assert abs(sm_east.src_x[0] - 12.0) > 9.5
     assert abs(sm_east.src_y[0] - 55.0) < 1e-10  # No Y offset
 
-    # Test that shadow calculation works with rotor offsets
     grid = XYGrid(
         x=np.linspace(11.99, 12.01, 3), y=np.linspace(54.99, 55.01, 3), h=0
     )
     result = sm_custom.run(grid=grid)
 
-    # Should return a valid shadow result
     assert result is not None
 
 
