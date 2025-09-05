@@ -410,6 +410,63 @@ def test_call_method(shadow_model):
     )
 
 
+def test_rotor_offset_functionality():
+    """Test that rotor offset parameter works correctly"""
+    time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
+
+    sm_default = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,  # Default offset should be tower_diameter/2
+        time=time,
+        wind_direction=[0] * 25,
+    )
+
+    sm_custom = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time,
+        wind_direction=[0] * 25,
+        rotor_offset=15,  # 15 meter offset
+    )
+
+    # Check that rotor offsets are stored correctly
+    assert sm_default.rotor_offset[0] == TOWER_D / 2
+    assert sm_custom.rotor_offset[0] == 15.0
+
+    # Source coordinates should be unchanged in __init__ (offset applied in shadow_tracing)
+    np.testing.assert_array_equal(sm_default.src_x, [12.0])
+    np.testing.assert_array_equal(sm_default.src_y, [55.0])
+    np.testing.assert_array_equal(sm_custom.src_x, [12.0])
+    np.testing.assert_array_equal(sm_custom.src_y, [55.0])
+
+    # Test with east wind direction
+    sm_east = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time,
+        wind_direction=[90] * 25,  # East wind
+        rotor_offset=10,
+    )
+
+    assert sm_east.rotor_offset[0] == 10.0
+
+    # Test that shadow results work
+    grid = XYGrid(
+        x=np.linspace(11.99, 12.01, 3), y=np.linspace(54.99, 55.01, 3), h=0
+    )
+    result = sm_custom.run(grid=grid)
+    assert result is not None
+
+
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 4

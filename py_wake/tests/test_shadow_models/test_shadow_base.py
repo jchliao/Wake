@@ -194,60 +194,6 @@ def test_shadow_base_invalid_mode():
         shadow.get_combined_shadow()
 
 
-def test_rotor_offset_functionality():
-    """Test that rotor offset parameter works correctly"""
-    time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
-
-    sm_default = ShadowModel(
-        src_x=[12.0],
-        src_y=[55.0],
-        src_h=100,
-        turbine_diameter=100,
-        tower_diameter=10,  # Default offset should be 5m
-        time=time,
-        wind_direction=[0] * 25,
-    )
-
-    sm_custom = ShadowModel(
-        src_x=[12.0],
-        src_y=[55.0],
-        src_h=100,
-        turbine_diameter=100,
-        tower_diameter=10,
-        time=time,
-        wind_direction=[0] * 25,
-        rotor_offset=15,  # 15 meter offset
-    )
-
-    assert not np.allclose(sm_default.src_x, sm_custom.src_x) or not np.allclose(
-        sm_default.src_y, sm_custom.src_y)
-
-    assert abs(sm_default.src_y[0] - 55.0) > 4.5  # Should be close to 5m
-
-    assert abs(sm_custom.src_y[0] - 55.0) > 14.5  # Should be close to 15m
-
-    sm_east = ShadowModel(
-        src_x=[12.0],
-        src_y=[55.0],
-        src_h=100,
-        turbine_diameter=100,
-        tower_diameter=10,
-        time=time,
-        wind_direction=[90] * 25,
-        rotor_offset=10,
-    )
-
-    assert abs(sm_east.src_x[0] - 12.0) > 9.5
-    assert abs(sm_east.src_y[0] - 55.0) < 1e-10  # No Y offset
-
-    grid = XYGrid(
-        x=np.linspace(11.99, 12.01, 3), y=np.linspace(54.99, 55.01, 3), h=0
-    )
-    result = sm_custom.run(grid=grid)
-
-    assert result is not None
-
-
 def test_shadow_base_attribute_error():
     ds = xr.Dataset(attrs={"mode": "both", "freq": 1.0})
     shadow = ShadowMap(ds)
