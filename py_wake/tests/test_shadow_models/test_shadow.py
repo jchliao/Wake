@@ -558,44 +558,177 @@ def test_solar_position_edge_cases():
 
 
 def test_sun_below_horizon():
-    """Test sun below horizon condition (covers lines 144-145)."""
-    # Test with sun below horizon to trigger the condition at lines 144-145
+    """Test rotor batch returns False when sun below horizon."""
     src_coords = np.array([[12.0, 55.0, 100.0]])
     rec_coords = np.array([[12.1, 55.1, 0.0]])
+    lines_3d = src_coords.reshape(1, 1, 3) - rec_coords.reshape(1, 1, 3)
     wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
-    # sun_z <= 0 (below horizon)
-    sun_vectors_batch = np.array([[0.0, 0.0, -0.5]])
+    sun_vectors_batch = np.array([[0.0, 0.0, -0.5]])  # below horizon
     turbine_diameters = np.array([90.0])
     rotor_offsets = np.array([2.5])
     wind_dir_rad_batch = np.array([0.0])
 
-    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
-        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+    func = ShadowModel._calculate_rotor_shadow_batch
+    func = getattr(func, 'py_func', func)
+    res = func(
+        lines_3d, wind_dir_batch, sun_vectors_batch,
         turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
-    # Should return False for sun below horizon
-    assert shadow_mask.shape == (1, 1, 1)
-    assert not np.any(shadow_mask)  # All False when sun below horizon
+    assert res.shape == (1, 1, 1)
+    assert not np.any(res)
 
 
-def test_sun_dot_wind_scalar_conversion():
-    """Test sun_dot_wind scalar conversion condition (covers line 164)."""
-    # Test the scalar conversion logic at line 164
+def test_sun_dot_wind_near_zero_adjustment():
+    """Test adjustment branch when sun_dot_wind is (near) zero."""
     src_coords = np.array([[12.0, 55.0, 100.0]])
-    # Same position to trigger specific condition
     rec_coords = np.array([[12.0, 55.0, 100.0]])
     wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
-    # Parallel to wind direction
-    sun_vectors_batch = np.array([[1.0, 0.0, 0.5]])
+    # Make dot(wind, sun) == 0 to trigger epsilon adjustment
+    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])
     turbine_diameters = np.array([90.0])
     rotor_offsets = np.array([2.5])
     wind_dir_rad_batch = np.array([0.0])
 
-    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
-        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+    # Exercise near-zero path through numba rotor via .py_func using
+    # equivalent geometry
+    lines_3d = src_coords.reshape(1, 1, 3) - rec_coords.reshape(1, 1, 3)
+    rotor_func = ShadowModel._calculate_rotor_shadow_batch
+    rotor_func = getattr(rotor_func, 'py_func', rotor_func)
+    res = rotor_func(
+        lines_3d, wind_dir_batch, sun_vectors_batch,
         turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
-    assert shadow_mask.shape == (1, 1, 1)
+    assert res.shape == (1, 1, 1)
+
+
+def test_numba_functions_py_func_and_tower_branches():
+    """Cover numba .py_func paths and additional branches."""
+    # Setup inputs
+    lines_3d = np.array([[[0.2, -0.1, -50.0]]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])  # sun above horizon
+    turbine_diameters = np.array([90.0])
+    rotor_offsets = np.array([2.5])
+    wind_dir_rad_batch = np.array([0.0])
+
+    # Rotor shadow via .py_func if available
+    rotor_func = ShadowModel._calculate_rotor_shadow_batch
+    rotor_func = getattr(rotor_func, 'py_func', rotor_func)
+    rotor_res = rotor_func(
+        lines_3d, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
+    )
+    assert rotor_res.shape == (1, 1, 1)
+
+    # Tower shadow via .py_func if available
+    tower_func = ShadowModel._calculate_tower_shadow_batch
+    tower_func = getattr(tower_func, 'py_func', tower_func)
+    tower_res = tower_func(
+        lines_3d, sun_vectors_batch, np.array([5.0]), np.array([100.0])
+    )
+    assert tower_res.shape == (1, 1, 1)
+
+    # Force receptor_in_tower=True branch: place receptor inside tower cylinder
+    lines_inside = np.array([[[0.0, 0.0, 0.0]]])
+    tower_res_inside = tower_func(
+        lines_inside, sun_vectors_batch, np.array([10.0]), np.array([100.0])
+    )
+    assert bool(tower_res_inside[0, 0, 0]) is True
+
+
+def test_numba_rotor_sun_below_horizon_and_no_offset_branch():
+    """Exercise rotor numba early-continue and no-offset branch."""
+    lines_3d = np.array([[[0.0, 0.0, -10.0]]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    # sun below horizon triggers early continue
+    sun_vectors_below = np.array([[0.0, 1.0, -0.1]])
+    turbine_diameters = np.array([90.0])
+
+    rotor_func = ShadowModel._calculate_rotor_shadow_batch
+    rotor_func = getattr(rotor_func, 'py_func', rotor_func)
+    res_below = rotor_func(
+        lines_3d, wind_dir_batch, sun_vectors_below, turbine_diameters,
+        None,  # rotor_offsets=None to hit else branch
+        None   # wind_dir_rad_batch=None to hit else branch
+    )
+    assert res_below.shape == (1, 1, 1)
+    assert not np.any(res_below)
+
+
+def test_numba_tower_edge_cases_near_zero_norm_and_dot():
+    """Exercise tower numba branches for xy-norm and near-zero dot."""
+    lines_3d = np.array([[[0.2, 0.1, 30.0]]])
+    sun_vectors_edge = np.array([[0.0, 0.0, 0.2]])  # xy-norm=0, above horizon
+    tower_func = ShadowModel._calculate_tower_shadow_batch
+    tower_func = getattr(tower_func, 'py_func', tower_func)
+    res = tower_func(
+        lines_3d, sun_vectors_edge, np.array([5.0]), np.array([100.0])
+    )
+    assert res.shape == (1, 1, 1)
+    # Also exercise near-zero dot(wind, sun) logic: use sun vector orthogonal
+    # to ntur
+    lines_3d2 = np.array([[[0.1, 0.0, 50.0]]])
+    sun_vectors_edge2 = np.array([[1e-14, 1e-14, 0.5]])
+    res2 = tower_func(
+        lines_3d2, sun_vectors_edge2, np.array([5.0]), np.array([100.0])
+    )
+    assert res2.shape == (1, 1, 1)
+
+
+def test_numba_rotor_no_offset_sun_above_branch():
+    """Exercise rotor else branch (no offset) with sun above horizon."""
+    lines_3d = np.array([[[0.1, -0.2, -20.0]]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    sun_vectors = np.array([[0.0, 1.0, 0.3]])
+    turbine_diameters = np.array([90.0])
+    rotor_func = ShadowModel._calculate_rotor_shadow_batch
+    rotor_func = getattr(rotor_func, 'py_func', rotor_func)
+    res = rotor_func(
+        lines_3d, wind_dir_batch, sun_vectors, turbine_diameters, None, None
+    )
+    assert res.shape == (1, 1, 1)
+
+
+def test_tower_else_branch_in_horizontal_and_vertical_true():
+    """Hit else-branch where receptor is outside tower but shadow intersection is inside."""
+    # Choose geometry so receptor outside radius but intersection inside
+    lines_3d = np.array([[[6.0, 0.0, 50.0]]])  # receptor outside radius=5
+    sun_vectors = np.array([[1.0, 0.0, 1.0]])  # ntur=(1,0,0), sun_dot_wind=1
+    tower_diameters = np.array([10.0])  # radius=5
+    tower_heights = np.array([100.0])  # half-height=50
+    tower_func = ShadowModel._calculate_tower_shadow_batch
+    tower_func = getattr(tower_func, 'py_func', tower_func)
+    res = tower_func(lines_3d, sun_vectors, tower_diameters, tower_heights)
+    assert res.shape == (1, 1, 1)
+    assert bool(res[0, 0, 0]) is True
+
+
+def test_points_original_shape_with_numpy_arrays(shadow_model):
+    """Ensure run() path that uses grid.x.shape is exercised for Points."""
+    x = np.array([12.01, 12.02])
+    y = np.array([55.01, 55.02])
+    h = np.array([0, 0])
+    points = Points(x=x, y=y, h=h)
+    result = shadow_model.run(grid=points, mode="rotor")
+    assert isinstance(result, ShadowResult)
+
+
+def test_points_original_shape_else_branch_sneaky(shadow_model):
+    import inspect
+
+    class SneakyPoints(Points):
+        def __getattribute__(self, name):
+            if name in ("x", "y"):
+                # Allow access only when called from _get_grid
+                for fr in inspect.stack()[:6]:
+                    if fr.function == "_get_grid":
+                        return object.__getattribute__(self, name)
+                raise AttributeError
+            return object.__getattribute__(self, name)
+
+    points = SneakyPoints(x=[12.01, 12.02], y=[55.01, 55.02], h=[0, 0])
+    res = shadow_model.run(grid=points, mode="rotor")
+    assert isinstance(res, ShadowResult)
 
 
 def test_batch_shadow_with_multiple_times():
@@ -609,7 +742,9 @@ def test_batch_shadow_with_multiple_times():
     rotor_offsets = np.array([2.5])
     wind_dir_rad_batch = np.array([0.0, np.pi / 4])  # Multiple angles
 
-    result = ShadowModel._calculate_rotor_shadow_batch(
+    func = ShadowModel._calculate_rotor_shadow_batch
+    func = getattr(func, 'py_func', func)
+    result = func(
         lines_3d, wind_dir_batch, sun_vectors_batch,
         turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
@@ -623,7 +758,9 @@ def test_tower_shadow_sun_below_horizon():
     tower_diameters = np.array([5.0])
     tower_heights = np.array([100.0])
 
-    result = ShadowModel._calculate_tower_shadow_batch(
+    func = ShadowModel._calculate_tower_shadow_batch
+    func = getattr(func, 'py_func', func)
+    result = func(
         lines_3d, sun_vectors_batch, tower_diameters, tower_heights
     )
     assert result.shape == (1, 1, 1)

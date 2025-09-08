@@ -112,72 +112,7 @@ class ShadowModel:
         self.n_src = len(src_x)
         self.memory_warning_limit = 1  # GB
 
-    @staticmethod
-    def _calculate_rotor_shadow_numpy(
-        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
-        turbine_diameters, rotor_offsets, wind_dir_rad_batch
-    ):
-        """
-        Efficient NumPy implementation of rotor shadow calculation with offset.
-
-        Parameters:
-        - src_coords: (n_turbines, 3) static turbine coordinates
-        - rec_coords: (n_receptors, 3) receptor coordinates
-        - wind_dir_batch: (n_times, 3) wind direction vectors
-        - sun_vectors_batch: (n_times, 3) sun vectors
-        - turbine_diameters: (n_turbines,) turbine diameters
-        - rotor_offsets: (n_turbines,) rotor offset distances
-        - wind_dir_rad_batch: (n_times,) wind direction angles in radians
-
-        Returns:
-        - shadow_mask: (n_turbines, n_receptors, n_times) boolean array
-        """
-        n_turbines, n_receptors, n_times = len(
-            src_coords), len(rec_coords), len(wind_dir_batch)
-        shadow_mask = np.zeros((n_turbines, n_receptors, n_times), dtype=bool)
-
-        sun_x, sun_y, sun_z = sun_vectors_batch.T
-        wind_x, wind_y, wind_z = wind_dir_batch.T
-
-        for t in range(n_times):
-            if np.any(sun_z[t] <= 0):
-                shadow_mask[:, :, t] = False
-                continue  # Sun below horizon for this time
-
-            offset_x = rotor_offsets * np.sin(wind_dir_rad_batch[t])
-            offset_y = rotor_offsets * np.cos(wind_dir_rad_batch[t])
-
-            for s in range(n_turbines):
-                turbine_pos = src_coords[s] + \
-                    np.array([offset_x[s], offset_y[s], 0])
-                rotor_radius_sq = (turbine_diameters[s] / 2.0) ** 2
-
-                for r in range(n_receptors):
-                    line_vector = rec_coords[r] - turbine_pos
-
-                    wind_dot_line = wind_x[t] * line_vector[0] + \
-                        wind_y[t] * line_vector[1] + wind_z[t] * line_vector[2]
-                    sun_dot_wind = sun_x[t] * wind_x[t] + \
-                        sun_y[t] * wind_y[t] + sun_z[t] * wind_z[t]
-
-                    if hasattr(sun_dot_wind, 'shape') and sun_dot_wind.shape:
-                        sun_dot_wind_scalar = np.asarray(sun_dot_wind).flat[0]
-                    else:
-                        sun_dot_wind_scalar = float(sun_dot_wind)
-
-                    if abs(sun_dot_wind_scalar) < 1e-10:
-                        sun_dot_wind_scalar = 1e-10 if sun_dot_wind_scalar >= 0 else -1e-10
-
-                    factor = wind_dot_line / sun_dot_wind_scalar
-
-                    sun_vec = np.array(
-                        [float(sun_x[t]), float(sun_y[t]), float(sun_z[t])])
-                    intersection = line_vector - float(factor) * sun_vec
-
-                    distance_sq = np.sum(intersection ** 2)
-                    shadow_mask[s, r, t] = distance_sq <= rotor_radius_sq
-
-        return shadow_mask
+    # NumPy helper removed; Numba implementation below is the reference
 
     @staticmethod
     @njit(parallel=True,
