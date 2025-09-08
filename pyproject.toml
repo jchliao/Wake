@@ -25,7 +25,7 @@ dependencies = [
   "matplotlib",
   "numpy",
   "xarray>=2024.6.1", "netcdf4", "h5netcdf",
-  "jax",
+  "numba",
   "autograd",
   "pyyaml",
   "scipy",
