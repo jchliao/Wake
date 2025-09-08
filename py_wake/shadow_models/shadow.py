@@ -180,7 +180,11 @@ class ShadowModel:
         return shadow_mask
 
     @staticmethod
-    @njit(parallel=True, fastmath=True, cache=True, nogil=True, boundscheck=False)
+    @njit(parallel=True,
+          fastmath=True,
+          cache=True,
+          nogil=True,
+          boundscheck=False)
     def _calculate_rotor_shadow_batch(
         lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
         rotor_offsets=None, wind_dir_rad_batch=None
@@ -260,13 +264,17 @@ class ShadowModel:
                     inter_y = line_y - factor * sun_vec_y
                     inter_z = line_z - factor * sun_vec_z
 
-                    distance_sq = inter_x*inter_x + inter_y*inter_y + inter_z*inter_z
+                    distance_sq = inter_x * inter_x + inter_y * inter_y + inter_z * inter_z
                     result[s, r, t] = distance_sq <= radius_sq
 
         return result
 
     @staticmethod
-    @njit(parallel=True, fastmath=True, cache=True, nogil=True, boundscheck=False)
+    @njit(parallel=True,
+          fastmath=True,
+          cache=True,
+          nogil=True,
+          boundscheck=False)
     def _calculate_tower_shadow_batch(
         lines_3d, sun_vectors_batch, tower_diameters, tower_heights
     ):
@@ -333,12 +341,13 @@ class ShadowModel:
                     inter_y = line_y - factor * sun_vec_y
                     inter_z = line_z - factor * sun_vec_z
 
-                    horizontal_dist_sq = inter_x*inter_x + inter_y*inter_y
+                    horizontal_dist_sq = inter_x * inter_x + inter_y * inter_y
                     in_horizontal = horizontal_dist_sq <= radius_sq
                     in_vertical = abs(inter_z - half_height) <= half_height
 
-                    receptor_horizontal_dist_sq = line_x*line_x + line_y*line_y
-                    receptor_in_tower = (receptor_horizontal_dist_sq <= radius_sq) and (
+                    receptor_horizontal_dist_sq = line_x * line_x + line_y * line_y
+                    receptor_in_tower = (
+                        receptor_horizontal_dist_sq <= radius_sq) and (
                         abs(line_z) <= half_height)
 
                     if receptor_in_tower:
@@ -686,8 +695,13 @@ class ShadowModel:
             return ShadowMap(dataset)
 
     def __call__(
-        self, rec_x, rec_y, rec_h, rec_crs, mode: str = "both", verbose: bool = True
-    ):
+            self,
+            rec_x,
+            rec_y,
+            rec_h,
+            rec_crs,
+            mode: str = "both",
+            verbose: bool = True):
         rec_x = np.atleast_1d(rec_x)
         rec_y = np.atleast_1d(rec_y)
         rec_h = np.ones_like(rec_x) * rec_h
@@ -703,8 +717,7 @@ class ShadowModel:
             *self.src_converter.get_zone())
 
         rotor_shadow, tower_shadow = self.shadow_tracing(
-            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, verbose
-        )
+            rec_x, rec_y, rec_z, self.turbine_dir_vector, sun_vectors, mode, verbose)
         return rotor_shadow, tower_shadow
 
 
@@ -769,9 +782,10 @@ def main():
 
         site = XRSite(
             ds=xr.Dataset(
-                data_vars={"WS": 10, "P": ("wd", f), "TI": ti}, coords={"wd": wds}
-            )
-        )
+                data_vars={
+                    "WS": 10, "P": (
+                        "wd", f), "TI": ti}, coords={
+                    "wd": wds}))
 
         wf_model = Bastankhah_PorteAgel_2014(site, wt, k=0.0324555)
         sim_res_time = wf_model(
@@ -790,8 +804,15 @@ def main():
 
         res = sm.run(
             grid=XYGrid(
-                x=np.linspace(11.99, 12.01, 100), y=np.linspace(54.99, 55.01, 100), h=0
-            ),
+                x=np.linspace(
+                    11.99,
+                    12.01,
+                    100),
+                y=np.linspace(
+                    54.99,
+                    55.01,
+                    100),
+                h=0),
             rec_crs=rec_crs,
             mode=mode,
         )
