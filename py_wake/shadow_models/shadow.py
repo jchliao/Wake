@@ -11,8 +11,8 @@ from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 from py_wake.shadow_models.suncalc import solar_position
 from py_wake.shadow_models.utm_converter import CoordinateConverter
 
-import jax.numpy as jnp
-from jax import jit
+import numba
+from numba import njit, prange
 
 
 class ShadowModel:
@@ -32,12 +32,15 @@ class ShadowModel:
         """
         Model for calculating shadow flicker from wind turbines.
 
+        Calculates rotor and tower shadows based on turbine positions,
+        sun position and wind direction.
+
         Parameters
         ----------
         src_x : array-like
-            X coordinates of turbine tower centers
+            X coordinates of turbines
         src_y : array-like
-            Y coordinates of turbine tower centers
+            Y coordinates of turbines
         src_h : array-like
             Hub heights of turbines
         src_crs : str
@@ -54,8 +57,8 @@ class ShadowModel:
             Distance between tower center and rotor center in meters.
             If None, defaults to tower_diameter/2.
         elevation_function : callable, optional
-            Function to calculate terrain elevation
-
+            Function to calculate terrain elevation, by default returns zero
+            elevation
         """
         self.elevation_function = elevation_function
         self.src_x, self.src_y = src_x, src_y
@@ -64,27 +67,20 @@ class ShadowModel:
                 "Only EPSG:4326 is currently supported for turbine positions"
             )
         self.src_crs = src_crs
-        self.turbine_diameter = np.zeros_like(src_x) + turbine_diameter
-        self.tower_diameter = np.zeros_like(src_x) + tower_diameter
-        self.src_h = np.zeros_like(src_x) + src_h
-        self.time = pd.DatetimeIndex(time)
-        self.wind_dir_deg = np.asarray(wind_direction)
-
-        self.rotor_offset = self.tower_diameter / \
-            2 if rotor_offset is None else np.full_like(src_x, rotor_offset)
-
-        self.wind_dir_rad = np.radians(self.wind_dir_deg)
-
         self.src_converter = CoordinateConverter(
             self.src_x, self.src_y, self.src_crs)
-        self.src_z = self.elevation_function(
-            self.src_x, self.src_y) + self.src_h
+        self.turbine_diameter = np.zeros_like(src_x) + turbine_diameter
+        self.tower_diameter = np.zeros_like(src_x) + tower_diameter
+        self.rotor_offset = self.tower_diameter / \
+            2 if rotor_offset is None else np.full_like(src_x, rotor_offset)
+        self.src_h = np.zeros_like(src_x) + src_h
+        self.time = pd.DatetimeIndex(time)
 
         if self.time.tz is None:
             self.time = self.time.tz_localize("UTC")
 
         if len(self.time) > 1:
-            time_diffs = np.diff(self.time)
+            time_diffs = np.diff(time)
             # All samples are consistent
             if not np.all(time_diffs == time_diffs[0]):
                 raise ValueError(
@@ -97,7 +93,8 @@ class ShadowModel:
             self.freq = 3600 / seconds
         else:
             self.freq = np.inf
-
+        self.wind_direction_angles = wind_direction
+        self.wind_dir_rad = np.radians(self.wind_direction_angles)
         self.turbine_dir_vector = np.column_stack(
             (
                 -np.sin(self.wind_dir_rad),
@@ -105,118 +102,249 @@ class ShadowModel:
                 np.zeros_like(self.wind_dir_rad),
             )
         )
+        self.src_z = elevation_function(src_x, src_y) + self.src_h
 
         if np.any(self.src_h < self.turbine_diameter / 2):
             raise ValueError(
                 "Rotor hub height cannot be less than half the rotor diameter!"
             )
 
-        self.n_src = len(self.src_x)
+        self.n_src = len(src_x)
         self.memory_warning_limit = 1  # GB
 
     @staticmethod
-    @jit
-    def _calculate_rotor_shadow_batch(
-        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters
+    def _calculate_rotor_shadow_numpy(
+        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
     ):
+        """
+        Efficient NumPy implementation of rotor shadow calculation with offset.
 
-        sun_x, sun_y, sun_z = jnp.moveaxis(sun_vectors_batch, -1, 0)
+        Parameters:
+        - src_coords: (n_turbines, 3) static turbine coordinates
+        - rec_coords: (n_receptors, 3) receptor coordinates
+        - wind_dir_batch: (n_times, 3) wind direction vectors
+        - sun_vectors_batch: (n_times, 3) sun vectors
+        - turbine_diameters: (n_turbines,) turbine diameters
+        - rotor_offsets: (n_turbines,) rotor offset distances
+        - wind_dir_rad_batch: (n_times,) wind direction angles in radians
 
-        sun_z = jnp.maximum(sun_z, 0)
+        Returns:
+        - shadow_mask: (n_turbines, n_receptors, n_times) boolean array
+        """
+        n_turbines, n_receptors, n_times = len(
+            src_coords), len(rec_coords), len(wind_dir_batch)
+        shadow_mask = np.zeros((n_turbines, n_receptors, n_times), dtype=bool)
+
+        sun_x, sun_y, sun_z = sun_vectors_batch.T
+        wind_x, wind_y, wind_z = wind_dir_batch.T
+
+        for t in range(n_times):
+            if np.any(sun_z[t] <= 0):
+                shadow_mask[:, :, t] = False
+                continue  # Sun below horizon for this time
+
+            offset_x = rotor_offsets * np.sin(wind_dir_rad_batch[t])
+            offset_y = rotor_offsets * np.cos(wind_dir_rad_batch[t])
+
+            for s in range(n_turbines):
+                turbine_pos = src_coords[s] + \
+                    np.array([offset_x[s], offset_y[s], 0])
+                rotor_radius_sq = (turbine_diameters[s] / 2.0) ** 2
+
+                for r in range(n_receptors):
+                    line_vector = rec_coords[r] - turbine_pos
+
+                    wind_dot_line = wind_x[t] * line_vector[0] + \
+                        wind_y[t] * line_vector[1] + wind_z[t] * line_vector[2]
+                    sun_dot_wind = sun_x[t] * wind_x[t] + \
+                        sun_y[t] * wind_y[t] + sun_z[t] * wind_z[t]
+
+                    if hasattr(sun_dot_wind, 'shape') and sun_dot_wind.shape:
+                        sun_dot_wind_scalar = np.asarray(sun_dot_wind).flat[0]
+                    else:
+                        sun_dot_wind_scalar = float(sun_dot_wind)
+
+                    if abs(sun_dot_wind_scalar) < 1e-10:
+                        sun_dot_wind_scalar = 1e-10 if sun_dot_wind_scalar >= 0 else -1e-10
+
+                    factor = wind_dot_line / sun_dot_wind_scalar
+
+                    sun_vec = np.array(
+                        [float(sun_x[t]), float(sun_y[t]), float(sun_z[t])])
+                    intersection = line_vector - float(factor) * sun_vec
+
+                    distance_sq = np.sum(intersection ** 2)
+                    shadow_mask[s, r, t] = distance_sq <= rotor_radius_sq
+
+        return shadow_mask
+
+    @staticmethod
+    @njit(parallel=True, fastmath=True, cache=True, nogil=True, boundscheck=False)
+    def _calculate_rotor_shadow_batch(
+        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
+        rotor_offsets=None, wind_dir_rad_batch=None
+    ):
+        """
+        Numba implementation of rotor shadow calculation with optional rotor offset.
+
+        Parameters:
+        - lines_3d: (n_src, n_rec, 3) array of line vectors
+        - wind_dir_batch: (n_times, 3) wind direction vectors
+        - sun_vectors_batch: (n_times, 3) sun vectors
+        - turbine_diameters: (n_src,) turbine diameters
+        - rotor_offsets: (n_src,) rotor offset distances (optional)
+        - wind_dir_rad_batch: (n_times,) wind direction angles in radians (optional)
+
+        Returns:
+        - result: (n_src, n_rec, n_times) boolean shadow mask
+        """
+        n_src, n_rec, _ = lines_3d.shape
+        n_times = min(len(wind_dir_batch), len(sun_vectors_batch))
+        if wind_dir_rad_batch is not None:
+            n_times = min(n_times, len(wind_dir_rad_batch))
+
+        sun_x = sun_vectors_batch[:, 0]
+        sun_y = sun_vectors_batch[:, 1]
+        sun_z = sun_vectors_batch[:, 2]
 
         wind_x = wind_dir_batch[:, 0]
         wind_y = wind_dir_batch[:, 1]
         wind_z = wind_dir_batch[:, 2]
 
-        prec_x, prec_y, prec_z = jnp.moveaxis(lines_3d, -1, 0)
+        result = np.zeros((n_src, n_rec, n_times), dtype=np.bool_)
 
-        wind_x_exp = wind_x[jnp.newaxis, jnp.newaxis, :]
-        wind_y_exp = wind_y[jnp.newaxis, jnp.newaxis, :]
-        wind_z_exp = wind_z[jnp.newaxis, jnp.newaxis, :]
+        rotor_radii_sq = (turbine_diameters / 2.0) ** 2
 
-        prec_dot_ntur = prec_x * wind_x_exp + prec_y * wind_y_exp + prec_z * wind_z_exp
+        for t in prange(n_times):
+            if sun_z[t] <= 0:
+                continue  # Sun below horizon
 
-        nsun_dot_ntur = sun_x * wind_x + sun_y * wind_y + sun_z * wind_z
+            sun_x_t = sun_x[t]
+            sun_y_t = sun_y[t]
+            sun_z_t = sun_z[t]
+            wind_x_t = wind_x[t]
+            wind_y_t = wind_y[t]
+            wind_z_t = wind_z[t]
 
-        epsilon = jnp.finfo(nsun_dot_ntur.dtype).eps * 100
-        nsun_dot_ntur = jnp.where(
-            jnp.abs(nsun_dot_ntur) < epsilon,
-            jnp.copysign(epsilon, nsun_dot_ntur),
-            nsun_dot_ntur,
-        )
+            sun_dot_wind = sun_x_t * wind_x_t + sun_y_t * wind_y_t + sun_z_t * wind_z_t
 
-        factor = prec_dot_ntur / nsun_dot_ntur[:, jnp.newaxis, :]
+            if np.abs(sun_dot_wind) < 1e-10:
+                sun_dot_wind = 1e-10 if sun_dot_wind >= 0.0 else -1e-10
 
-        sun_expanded = sun_vectors_batch[:, jnp.newaxis, :, :]
-        p_star = lines_3d - factor[..., jnp.newaxis] * sun_expanded
+            sun_vec_x = sun_x_t
+            sun_vec_y = sun_y_t
+            sun_vec_z = sun_z_t
 
-        distance = jnp.linalg.norm(p_star, axis=-1)
+            for s in range(n_src):
+                if rotor_offsets is not None and wind_dir_rad_batch is not None:
+                    offset_x = rotor_offsets[s] * np.sin(wind_dir_rad_batch[t])
+                    offset_y = rotor_offsets[s] * np.cos(wind_dir_rad_batch[t])
+                    src_pos = lines_3d[s, :, :] + \
+                        np.array([offset_x, offset_y, 0.0])
+                else:
+                    src_pos = lines_3d[s, :, :]
 
-        rotor_radii = turbine_diameters[:, jnp.newaxis, jnp.newaxis] / 2.0
-        shadow_occurs = distance <= rotor_radii
+                radius_sq = rotor_radii_sq[s]
 
-        sun_above_horizon = sun_z > 0
-        sun_above_expanded = sun_above_horizon[:, jnp.newaxis, :]
-        result = shadow_occurs & sun_above_expanded
+                for r in range(n_rec):
+                    line_x = -src_pos[r, 0]
+                    line_y = -src_pos[r, 1]
+                    line_z = -src_pos[r, 2]
+
+                    wind_dot_line = wind_x_t * line_x + wind_y_t * line_y + wind_z_t * line_z
+
+                    factor = wind_dot_line / sun_dot_wind
+
+                    inter_x = line_x - factor * sun_vec_x
+                    inter_y = line_y - factor * sun_vec_y
+                    inter_z = line_z - factor * sun_vec_z
+
+                    distance_sq = inter_x*inter_x + inter_y*inter_y + inter_z*inter_z
+                    result[s, r, t] = distance_sq <= radius_sq
 
         return result
 
     @staticmethod
-    @jit
+    @njit(parallel=True, fastmath=True, cache=True, nogil=True, boundscheck=False)
     def _calculate_tower_shadow_batch(
         lines_3d, sun_vectors_batch, tower_diameters, tower_heights
     ):
+        """
+        Numba implementation of tower shadow calculation.
 
-        sun_x, sun_y, sun_z = jnp.moveaxis(sun_vectors_batch, -1, 0)
+        Parameters:
+        - lines_3d: (n_src, n_rec, 3) array of line vectors
+        - sun_vectors_batch: (n_times, 3) sun vectors
+        - tower_diameters: (n_src,) tower diameters
+        - tower_heights: (n_src,) tower heights
 
-        sun_z_clipped = jnp.maximum(sun_z, 0)
+        Returns:
+        - result: (n_src, n_rec, n_times) boolean shadow mask
+        """
+        n_src, n_rec, _ = lines_3d.shape
+        n_times = len(sun_vectors_batch)
 
-        sun_xy_norm = jnp.where(
-            jnp.sqrt(sun_x**2 + sun_y**2) < 1e-10, 1.0, jnp.sqrt(sun_x**2 + sun_y**2))
-        ntur_x, ntur_y = sun_x / sun_xy_norm, sun_y / sun_xy_norm
+        sun_x = sun_vectors_batch[:, 0]
+        sun_y = sun_vectors_batch[:, 1]
+        sun_z = sun_vectors_batch[:, 2]
 
-        prec_x, prec_y, prec_z = jnp.moveaxis(lines_3d, -1, 0)
+        result = np.zeros((n_src, n_rec, n_times), dtype=np.bool_)
 
-        prec_dot_ntur = (prec_x * ntur_x[:, jnp.newaxis, :] +
-                         prec_y * ntur_y[:, jnp.newaxis, :])
+        tower_radii_sq = (tower_diameters / 2.0) ** 2
+        tower_half_heights = tower_heights / 2.0
 
-        nsun_dot_ntur = sun_x * ntur_x + sun_y * ntur_y
+        for t in prange(n_times):
+            if sun_z[t] <= 0:
+                continue  # Sun below horizon
 
-        epsilon = jnp.finfo(nsun_dot_ntur.dtype).eps * 100
-        nsun_dot_ntur_safe = jnp.where(
-            jnp.abs(nsun_dot_ntur) < epsilon,
-            jnp.copysign(epsilon, nsun_dot_ntur),
-            nsun_dot_ntur,
-        )
+            sun_xy_norm = np.sqrt(sun_x[t]**2 + sun_y[t]**2)
+            if sun_xy_norm < 1e-10:
+                sun_xy_norm = 1.0
 
-        factor = prec_dot_ntur / nsun_dot_ntur_safe[:, jnp.newaxis, :]
+            ntur_x = sun_x[t] / sun_xy_norm
+            ntur_y = sun_y[t] / sun_xy_norm
+            ntur_z = 0.0
 
-        sun_clipped = jnp.stack([sun_x, sun_y, sun_z_clipped], axis=-1)
-        sun_expanded = sun_clipped[:, jnp.newaxis, :, :]
+            sun_dot_wind = sun_x[t] * ntur_x + \
+                sun_y[t] * ntur_y + sun_z[t] * ntur_z
 
-        p_star = lines_3d - factor[..., jnp.newaxis] * sun_expanded
-        p_star_x, p_star_y, p_star_z = jnp.moveaxis(p_star, -1, 0)
+            if np.abs(sun_dot_wind) < 1e-10:
+                sun_dot_wind = 1e-10 if sun_dot_wind >= 0.0 else -1e-10
 
-        horizontal_distance = jnp.sqrt(p_star_x**2 + p_star_y**2)
+            sun_vec_x = sun_x[t]
+            sun_vec_y = sun_y[t]
+            sun_vec_z = sun_z[t]
 
-        tower_half_heights = (
-            tower_heights[:, jnp.newaxis, jnp.newaxis] / 2
-        )  # (n_sources, 1, 1)
-        tower_radii = (
-            tower_diameters[:, jnp.newaxis, jnp.newaxis] / 2
-        )  # (n_sources, 1, 1)
+            for s in range(n_src):
+                radius_sq = tower_radii_sq[s]
+                half_height = tower_half_heights[s]
 
-        vertical_distance = jnp.abs(p_star_z - tower_half_heights)
+                for r in range(n_rec):
+                    line_x = lines_3d[s, r, 0]
+                    line_y = lines_3d[s, r, 1]
+                    line_z = lines_3d[s, r, 2]
 
-        in_horizontal_bounds = horizontal_distance <= tower_radii
-        in_vertical_bounds = vertical_distance <= tower_half_heights
+                    wind_dot_line = ntur_x * line_x + ntur_y * line_y + ntur_z * line_z
 
-        sun_above_horizon = sun_z > 0
-        sun_above_expanded = sun_above_horizon[
-            :, jnp.newaxis, :
-        ]  # (n_sources, 1, n_times)
+                    factor = wind_dot_line / sun_dot_wind
 
-        result = in_horizontal_bounds & in_vertical_bounds & sun_above_expanded
+                    inter_x = line_x - factor * sun_vec_x
+                    inter_y = line_y - factor * sun_vec_y
+                    inter_z = line_z - factor * sun_vec_z
+
+                    horizontal_dist_sq = inter_x*inter_x + inter_y*inter_y
+                    in_horizontal = horizontal_dist_sq <= radius_sq
+                    in_vertical = abs(inter_z - half_height) <= half_height
+
+                    receptor_horizontal_dist_sq = line_x*line_x + line_y*line_y
+                    receptor_in_tower = (receptor_horizontal_dist_sq <= radius_sq) and (
+                        abs(line_z) <= half_height)
+
+                    if receptor_in_tower:
+                        result[s, r, t] = True
+                    else:
+                        result[s, r, t] = in_horizontal and in_vertical
 
         return result
 
@@ -229,9 +357,9 @@ class ShadowModel:
         sun_vectors,
         mode: str = "both",
         verbose: bool = True,
-        time_batch_size: int = 1000,
-        receptor_batch_size: int = 5000,
-        turbine_batch_size: int = 10,
+        time_batch_size: int = 2000,
+        receptor_batch_size: int = 10000,
+        turbine_batch_size: int = 20,
     ):
         """
         Calculate shadow presence with efficient multi-dimensional batching.
@@ -262,17 +390,10 @@ class ShadowModel:
         original_shape = rec_x.shape
         rec_x, rec_y, rec_z = map(np.ravel, (rec_x, rec_y, rec_z))
 
-        n_times = sun_vectors.shape[1]
+        n_times = sun_vectors.shape[0]
         src_x, src_y, _, _ = self.src_converter.to_utm()
-
-        wind_rad = self.wind_dir_rad
-        rotor_dx = self.rotor_offset[:, None] * np.sin(wind_rad)[None, :]
-        rotor_dy = self.rotor_offset[:, None] * np.cos(wind_rad)[None, :]
-
-        src_x = src_x[:, None] + rotor_dx
-        src_y = src_y[:, None] + rotor_dy
-
-        n_turbines, n_receptors = src_x.shape[0], len(rec_x)
+        n_turbines = len(src_x)
+        n_receptors = len(rec_x)
 
         self.result_size_check(n_times, n_turbines, n_receptors, mode)
 
@@ -286,8 +407,7 @@ class ShadowModel:
                 (n_turbines, n_receptors, n_times), dtype=np.bool_)
 
         all_rec_coords = np.column_stack((rec_x, rec_y, rec_z))
-        all_src_coords = np.stack([src_x, src_y, np.broadcast_to(
-            self.src_z[:, None], src_x.shape)], axis=-1)
+        all_src_coords = np.column_stack((src_x, src_y, self.src_z))
 
         time_batches = [
             (t, min(t + time_batch_size, n_times))
@@ -319,27 +439,28 @@ class ShadowModel:
                 s_slice = slice(s_start, s_end)
 
                 batch_wind_dir = wind_dir[time_slice]
-                batch_sun_vectors = sun_vectors[:, time_slice]
-                batch_rec_coords = all_rec_coords[r_slice]
-                batch_src_coords = all_src_coords[s_slice, time_slice]
+                batch_sun_vectors = sun_vectors[time_slice]
+                batch_rec_coords = all_rec_coords[r_start:r_end]
+                batch_src_coords = all_src_coords[s_start:s_end]
 
-                batch_src_reshaped = batch_src_coords[:, np.newaxis, :, :]
-                batch_rec_reshaped = batch_rec_coords[np.newaxis,
-                                                      :, np.newaxis, :]
+                batch_src_reshaped = batch_src_coords.reshape(-1, 1, 3)
+                batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
                 batch_lines_3d = batch_src_reshaped - batch_rec_reshaped
 
                 if (
                     mode.lower() in ["rotor", "both", "combined"] and
                     rotor_shadow is not None
                 ):
-                    rotor_shadow[s_slice, r_slice, time_slice] = (
-                        self._calculate_rotor_shadow_batch(
-                            batch_lines_3d,
-                            batch_wind_dir,
-                            batch_sun_vectors,
-                            self.turbine_diameter,
-                        )
+                    result = self._calculate_rotor_shadow_batch(
+                        batch_lines_3d,
+                        batch_wind_dir,
+                        batch_sun_vectors,
+                        self.turbine_diameter,
+                        self.rotor_offset,
+                        self.wind_dir_rad[time_slice],
                     )
+
+                    rotor_shadow[s_slice, r_slice, time_slice] = result
 
                 if (
                     mode.lower() in ["tower", "both", "combined"] and
@@ -467,25 +588,51 @@ class ShadowModel:
                 "tower_diameter": ("wt", self.tower_diameter),
             }
 
-            if mode == "combined":
-                data_vars["Combined shadow"] = (
-                    ("wt", "rec", "time"),
-                    rotor_shadow | tower_shadow,
-                )
-            else:
-                if mode in ["rotor", "both"]:
-                    data_vars["Rotor shadow"] = (
-                        ("wt", "rec", "time"), rotor_shadow)
-
-                if mode in ["tower", "both"]:
-                    data_vars["Tower shadow"] = (
-                        ("wt", "rec", "time"), tower_shadow)
-
             coords = {
                 "wt": np.arange(n_turbines),
                 "rec": np.arange(n_receptors),
                 "time": self.time,
             }
+
+            # Determine original shape from grid
+            if hasattr(grid, 'x') and hasattr(grid, 'y'):
+                if hasattr(grid.x, 'shape'):
+                    original_shape = grid.x.shape
+                else:
+                    original_shape = (len(grid.x),)
+            else:
+                original_shape = (len(x_j),)
+
+            rec_x_reshaped = np.array(x_j).reshape(original_shape)
+            rec_y_reshaped = np.array(y_j).reshape(original_shape)
+
+            if mode == "combined":
+                data_vars = {
+                    "Combined shadow": (("wt", "rec", "time"), rotor_shadow | tower_shadow),
+                    "src_x": ("wt", self.src_x),
+                    "src_y": ("wt", self.src_y),
+                    "src_h": ("wt", self.src_h),
+                    "rec_x": rec_x_reshaped,
+                    "rec_y": rec_y_reshaped,
+                    "turbine_diameter": ("wt", self.turbine_diameter),
+                    "tower_diameter": ("wt", self.tower_diameter),
+                }
+            else:
+                data_vars = {
+                    "src_x": ("wt", self.src_x),
+                    "src_y": ("wt", self.src_y),
+                    "src_h": ("wt", self.src_h),
+                    "rec_x": rec_x_reshaped,
+                    "rec_y": rec_y_reshaped,
+                    "turbine_diameter": ("wt", self.turbine_diameter),
+                    "tower_diameter": ("wt", self.tower_diameter),
+                }
+                if mode in ["rotor", "both"]:
+                    data_vars["Rotor shadow"] = (
+                        ("wt", "rec", "time"), rotor_shadow)
+                if mode in ["tower", "both"]:
+                    data_vars["Tower shadow"] = (
+                        ("wt", "rec", "time"), tower_shadow)
 
             attrs["result_type"] = "ShadowResult"
             dataset = xr.Dataset(data_vars=data_vars,
@@ -548,7 +695,9 @@ class ShadowModel:
         rec_converter = CoordinateConverter(rec_x, rec_y, rec_crs)
 
         longitude, latitude = self.src_converter.to_wgs84()
-        sun_vectors, _ = solar_position(self.time, latitude, longitude)
+        sun_vectors, _ = solar_position(self.time, latitude[0], longitude[0])
+        # Remove the location dimension: (1, n_times, 3) -> (n_times, 3)
+        sun_vectors = sun_vectors[0]
 
         rec_x, rec_y, _, _ = rec_converter.to_utm(
             *self.src_converter.get_zone())

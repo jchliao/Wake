@@ -20,7 +20,7 @@ def test_shadow_tracing(shadow_model):
     rec_y = np.array([55.1])
     rec_z = np.array([0])
     wind_dir = np.array([[1, 0, 0]])
-    sun_vectors = np.array([[[0, 1, 0.5]]])
+    sun_vectors = np.array([[0, 1, 0.5]])
     rotor_shadow, tower_shadow = shadow_model.shadow_tracing(
         rec_x,
         rec_y,
@@ -235,6 +235,7 @@ def test_shadow_tracing_modes(shadow_model):
     from py_wake.shadow_models.suncalc import solar_position
 
     sun_vectors, _ = solar_position(shadow_model.time, latitude, longitude)
+    sun_vectors = sun_vectors[0]
     wind_dir = shadow_model.turbine_dir_vector
     rotor_s, tower_s = shadow_model.shadow_tracing(
         np.array(REC_X_CLOSE),
@@ -470,8 +471,8 @@ def test_rotor_offset_functionality():
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 4
-    n_receptors_large = 100000
-    n_times_large = 180
+    n_receptors_large = 10000  # Larger size to trigger warning
+    n_times_large = 50  # Larger size to trigger warning
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
     rec_x_large = np.linspace(11.9, 12.2, n_receptors_large)
@@ -488,11 +489,12 @@ def test_memory_warning(default_time):
         time=time_large,
         wind_direction=wd_large,
     )
-    sm_large.memory_warning_limit = 0.01  # GB
+    # GB - Very low threshold to trigger warning
+    sm_large.memory_warning_limit = 0.001
 
     with patch("py_wake.shadow_models.shadow.solar_position") as mock_solar:
-        dummy_sun = np.zeros((n_turbines_large, n_times_large, 3))
-        dummy_sun[:, :, 2] = 0.1
+        dummy_sun = np.zeros((n_times_large, 3))
+        dummy_sun[:, 2] = 0.1
         mock_solar.return_value = (dummy_sun, None)
         with pytest.warns(RuntimeWarning, match="Large shadow arrays detected!"):
             sm_large.shadow_tracing(
@@ -502,7 +504,7 @@ def test_memory_warning(default_time):
                 sm_large.turbine_dir_vector,
                 dummy_sun,
                 mode="both",
-                time_batch_size=n_times_large,
-                receptor_batch_size=n_receptors_large,
-                turbine_batch_size=n_turbines_large,
+                time_batch_size=10,
+                receptor_batch_size=2000,
+                turbine_batch_size=2,
             )

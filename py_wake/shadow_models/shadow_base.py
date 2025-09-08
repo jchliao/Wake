@@ -54,10 +54,17 @@ class ShadowBase:
         ShadowBase
             New instance with selected data
         """
+        original_dims = list(self.dataset.dims.keys())
         dataset = self.dataset.isel(**kwargs)
-        dataset = dataset.expand_dims(
-            [dim for dim in self.dataset.dims if dim not in dataset.dims]
-        )
+
+        squeezed_dims = [d for d in original_dims if d not in dataset.dims]
+        if squeezed_dims:
+            dataset = dataset.expand_dims(squeezed_dims)
+
+        if list(dataset.dims.keys()) != original_dims:
+            dataset = dataset.transpose(
+                *[d for d in original_dims if d in dataset.dims])
+
         return self.__class__(dataset)
 
     def get_rotor_shadow(self):
@@ -819,7 +826,7 @@ class ShadowResult(ShadowBase):
             minute_indices < minutes_per_day)
 
         n_turbines = len(self.dataset.wt)
-        n_receptors = len(rec_x)
+        n_receptors = len(self.dataset.rec)
 
         if turbine_labels is not None and len(turbine_labels) != n_turbines:
             raise ValueError(
