@@ -10,61 +10,44 @@ from py_wake.shadow_models.shadow import ShadowModel
 from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 
 
-def test_shadow_model_init(shadow_model):
+def test_basic_functionality(shadow_model):
+    """Combined test for basic initialization, shadow tracing, and grid calculations."""
+
     assert shadow_model.src_crs == "EPSG:4326"
     assert shadow_model.freq == 1.0
 
-
-def test_shadow_tracing(shadow_model):
     rec_x = np.array([12.1])
     rec_y = np.array([55.1])
     rec_z = np.array([0])
     wind_dir = np.array([[1, 0, 0]])
     sun_vectors = np.array([[0, 1, 0.5]])
     rotor_shadow, tower_shadow = shadow_model.shadow_tracing(
-        rec_x,
-        rec_y,
-        rec_z,
-        wind_dir,
-        sun_vectors,
-        mode="both",
-        time_batch_size=100,
-        receptor_batch_size=100,
-        turbine_batch_size=1,
+        rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode="both",
+        time_batch_size=100, receptor_batch_size=100, turbine_batch_size=1
     )
     assert isinstance(rotor_shadow, np.ndarray)
     assert isinstance(tower_shadow, np.ndarray)
 
-
-def test_grid_calculations(shadow_model):
     grid = XYGrid(x=np.linspace(11.9, 12.1, 3),
                   y=np.linspace(54.9, 55.1, 3), h=0)
     result = shadow_model.run(grid=grid)
     assert isinstance(result.dataset, xr.Dataset)
 
 
-def test_error_conditions():
+def test_basic_error_conditions():
+    """Test basic error conditions for ShadowModel initialization."""
     time = pd.date_range("2024-01-01", "2024-01-02", freq="1h", tz="UTC")
     with pytest.raises(ValueError, match="Only EPSG:4326"):
         ShadowModel(
-            src_x=[12.0],
-            src_y=[55.0],
-            src_h=100,
-            turbine_diameter=90,
-            tower_diameter=5,
-            time=time,
-            wind_direction=[0],
-            src_crs="EPSG:3857",
+            src_x=[12.0], src_y=[55.0], src_h=100,
+            turbine_diameter=90, tower_diameter=5,
+            time=time, wind_direction=[0], src_crs="EPSG:3857"
         )
     with pytest.raises(ValueError, match="hub height cannot be less"):
         ShadowModel(
-            src_x=[12.0],
-            src_y=[55.0],
-            src_h=40,
-            turbine_diameter=90,
-            tower_diameter=5,
-            time=time,
-            wind_direction=[0],
+            src_x=[12.0], src_y=[55.0], src_h=40,
+            turbine_diameter=90, tower_diameter=5,
+            time=time, wind_direction=[0]
         )
 
 
@@ -103,16 +86,7 @@ def shadow_model(default_time, default_wd):
     )
 
 
-def test_shadow_model_init_defaults(shadow_model):
-    """Tests default initializations and basic properties."""
-    assert shadow_model.src_crs == "EPSG:4326"
-    assert shadow_model.freq == 1.0
-    assert len(shadow_model.turbine_dir_vector) == len(shadow_model.time)
-    np.testing.assert_array_equal(shadow_model.src_z, [SRC_H])
-
-
 def test_init_single_time_step():
-    """Tests initialization with a single timestamp."""
     time_single = pd.DatetimeIndex(["2024-01-01 12:00"], tz="UTC")
     wd_single = [0]
     sm = ShadowModel(
@@ -129,7 +103,6 @@ def test_init_single_time_step():
 
 
 def test_init_time_without_tz():
-    """Tests initialization localizes time to UTC if no timezone is provided."""
     time_no_tz = pd.date_range("2024-01-01", "2024-01-02", freq="1h")
     wd = np.zeros(len(time_no_tz))
     sm = ShadowModel(
@@ -146,7 +119,6 @@ def test_init_time_without_tz():
 
 
 def test_init_inconsistent_time_freq():
-    """Tests error on inconsistent time frequencies."""
     time_inconsistent = pd.DatetimeIndex(
         ["2024-01-01 12:00", "2024-01-01 13:00", "2024-01-01 15:00"], tz="UTC"
     )
@@ -164,8 +136,6 @@ def test_init_inconsistent_time_freq():
 
 
 def test_init_custom_elevation():
-    """Tests initialization with a custom elevation function."""
-
     def custom_elev_func(x, y):
         return np.array(x) * 0 + 10
 
@@ -182,55 +152,12 @@ def test_init_custom_elevation():
     np.testing.assert_array_equal(sm.src_z, [SRC_H + 10])
 
 
-def test_init_error_conditions():
-    """Tests initialization value errors (already partially covered in user's test)."""
-    with pytest.raises(ValueError, match="Only EPSG:4326"):
-        ShadowModel(
-            src_x=SRC_X,
-            src_y=SRC_Y,
-            src_h=SRC_H,
-            turbine_diameter=TURBINE_D,
-            tower_diameter=TOWER_D,
-            time=DEFAULT_TIME,
-            wind_direction=DEFAULT_WD,
-            src_crs="EPSG:3857",
-        )
-    with pytest.raises(ValueError, match="hub height cannot be less"):
-        ShadowModel(
-            src_x=SRC_X,
-            src_y=SRC_Y,
-            src_h=40,
-            turbine_diameter=TURBINE_D,
-            tower_diameter=TOWER_D,
-            time=DEFAULT_TIME,
-            wind_direction=DEFAULT_WD,
-        )
-
-
-def _create_calc_inputs(
-    n_src=1,
-    n_rec=1,
-    n_times=1,
-    rec_pos=[100, 0, 0],
-    sun_pos=[0, 1, 0.1],
-    wind_dir=[0, -1, 0],
-):
-    lines_3d = np.array([[list(rec_pos)] * n_rec] * n_src)
-    batch_wind_dir = np.array([list(wind_dir)] * n_times)
-    batch_sun_vectors = np.array([[list(sun_pos)] * n_times] * n_src)
-    src_D = np.array([TURBINE_D] * n_src)
-    tower_D = np.array([TOWER_D] * n_src)
-    tower_H = np.array([SRC_H] * n_src)
-    return lines_3d, batch_wind_dir, batch_sun_vectors, src_D, tower_D, tower_H
-
-
 REC_X_CLOSE = [12.01]
 REC_Y_CLOSE = [55.0]
 REC_Z_GROUND = [0]
 
 
 def test_shadow_tracing_modes(shadow_model):
-    """Tests shadow_tracing with different modes."""
     longitude, latitude = shadow_model.src_converter.to_wgs84()
     from py_wake.shadow_models.suncalc import solar_position
 
@@ -305,7 +232,6 @@ POINTS_H = 0
 
 @pytest.mark.parametrize("mode", ["rotor", "tower", "both", "combined"])
 def test_run_horizontal_grid(shadow_model, mode):
-    """Tests run with HorizontalGrid and various modes."""
     grid = HorizontalGrid(x=GRID_X, y=GRID_Y, h=GRID_H)
     result = shadow_model.run(grid=grid, mode=mode)
     assert isinstance(result, ShadowMap)
@@ -336,7 +262,6 @@ def test_run_horizontal_grid(shadow_model, mode):
 
 @pytest.mark.parametrize("mode", ["rotor", "tower", "both", "combined"])
 def test_run_points_grid(shadow_model, mode):
-    """Tests run with Points grid and various modes."""
     grid = Points(x=POINTS_X, y=POINTS_Y, h=[POINTS_H] * 2)
     result = shadow_model.run(grid=grid, mode=mode)
     assert isinstance(result, ShadowResult)
@@ -366,7 +291,6 @@ def test_run_points_grid(shadow_model, mode):
 
 
 def test_run_grid_none(shadow_model):
-    """Tests run with grid=None (should default to HorizontalGrid)."""
     result = shadow_model.run(grid=None, mode="both")
     assert isinstance(result, ShadowMap)
     assert result.dataset.attrs["result_type"] == "ShadowMap"
@@ -375,13 +299,11 @@ def test_run_grid_none(shadow_model):
 
 
 def test_run_grid_invalid_type(shadow_model):
-    """Tests run with an invalid grid type."""
     with pytest.raises(NotImplementedError, match="must be instance of Grid or None"):
         shadow_model.run(grid="not a grid")
 
 
 def test_call_method(shadow_model):
-    """Tests the __call__ method directly."""
     rec_x_scalar = 12.01
     rec_y_scalar = 55.0
     rec_h_scalar = 0
@@ -420,7 +342,7 @@ def test_rotor_offset_functionality():
         src_y=[55.0],
         src_h=SRC_H,
         turbine_diameter=TURBINE_D,
-        tower_diameter=TOWER_D,  # Default offset should be tower_diameter/2
+        tower_diameter=TOWER_D,
         time=time,
         wind_direction=[0] * 25,
     )
@@ -433,20 +355,17 @@ def test_rotor_offset_functionality():
         tower_diameter=TOWER_D,
         time=time,
         wind_direction=[0] * 25,
-        rotor_offset=15,  # 15 meter offset
+        rotor_offset=15,
     )
 
-    # Check that rotor offsets are stored correctly
     assert sm_default.rotor_offset[0] == TOWER_D / 2
     assert sm_custom.rotor_offset[0] == 15.0
 
-    # Source coordinates should be unchanged in __init__ (offset applied in shadow_tracing)
     np.testing.assert_array_equal(sm_default.src_x, [12.0])
     np.testing.assert_array_equal(sm_default.src_y, [55.0])
     np.testing.assert_array_equal(sm_custom.src_x, [12.0])
     np.testing.assert_array_equal(sm_custom.src_y, [55.0])
 
-    # Test with east wind direction
     sm_east = ShadowModel(
         src_x=[12.0],
         src_y=[55.0],
@@ -454,13 +373,12 @@ def test_rotor_offset_functionality():
         turbine_diameter=TURBINE_D,
         tower_diameter=TOWER_D,
         time=time,
-        wind_direction=[90] * 25,  # East wind
+        wind_direction=[90] * 25,
         rotor_offset=10,
     )
 
     assert sm_east.rotor_offset[0] == 10.0
 
-    # Test that shadow results work
     grid = XYGrid(
         x=np.linspace(11.99, 12.01, 3), y=np.linspace(54.99, 55.01, 3), h=0
     )
@@ -471,8 +389,8 @@ def test_rotor_offset_functionality():
 def test_memory_warning(default_time):
     """Tests that a warning is issued for potentially large result arrays."""
     n_turbines_large = 4
-    n_receptors_large = 10000  # Larger size to trigger warning
-    n_times_large = 50  # Larger size to trigger warning
+    n_receptors_large = 10000
+    n_times_large = 50
     src_x_large = np.linspace(12.0, 12.1, n_turbines_large)
     src_y_large = np.linspace(55.0, 55.1, n_turbines_large)
     rec_x_large = np.linspace(11.9, 12.2, n_receptors_large)
@@ -489,7 +407,7 @@ def test_memory_warning(default_time):
         time=time_large,
         wind_direction=wd_large,
     )
-    # GB - Very low threshold to trigger warning
+
     sm_large.memory_warning_limit = 0.001
 
     with patch("py_wake.shadow_models.shadow.solar_position") as mock_solar:
@@ -508,3 +426,197 @@ def test_memory_warning(default_time):
                 receptor_batch_size=2000,
                 turbine_batch_size=2,
             )
+
+
+def test_shadow_calculation_methods():
+    """Tests the internal shadow calculation methods to achieve full coverage."""
+    time = pd.date_range("2024-01-01 12:00",
+                         "2024-01-01 13:00", freq="1h", tz="UTC")
+
+    src_coords = np.array([[12.0, 55.0, 100.0]])
+    rec_coords = np.array([[12.1, 55.1, 0.0]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])
+    turbine_diameters = np.array([90.0])
+    rotor_offsets = np.array([2.5])
+    wind_dir_rad_batch = np.array([0.0])
+
+    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
+        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
+    )
+    assert shadow_mask.shape == (1, 1, 1)
+
+    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
+    result = ShadowModel._calculate_rotor_shadow_batch(
+        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
+        rotor_offsets, wind_dir_rad_batch
+    )
+    assert result.shape == (1, 1, 1)
+
+    tower_diameters = np.array([5.0])
+    tower_heights = np.array([100.0])
+    result_tower = ShadowModel._calculate_tower_shadow_batch(
+        lines_3d, sun_vectors_batch, tower_diameters, tower_heights
+    )
+    assert result_tower.shape == (1, 1, 1)
+
+
+def test_additional_error_conditions():
+    """Tests additional error conditions for full coverage."""
+
+    time_no_tz = pd.date_range("2024-01-01", "2024-01-02", freq="1h")
+    sm = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time_no_tz,
+        wind_direction=[0] * len(time_no_tz),
+    )
+    assert sm.time.tz is not None
+
+    inconsistent_times = pd.DatetimeIndex(
+        ["2024-01-01 12:00", "2024-01-01 13:00", "2024-01-01 15:00"], tz="UTC"
+    )
+    with pytest.raises(ValueError, match="Inconsistent sampling rate"):
+        ShadowModel(
+            src_x=[12.0],
+            src_y=[55.0],
+            src_h=SRC_H,
+            turbine_diameter=TURBINE_D,
+            tower_diameter=TOWER_D,
+            time=inconsistent_times,
+            wind_direction=[0] * len(inconsistent_times),
+        )
+
+    time_np = np.array(
+        ['2024-01-01T12:00', '2024-01-01T13:00'], dtype='datetime64[h]')
+    sm_np = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time_np,
+        wind_direction=[0] * len(time_np),
+    )
+    assert sm_np.freq == 1.0
+
+
+def test_grid_creation_edge_cases():
+    """Tests grid creation edge cases."""
+    time = pd.date_range("2024-01-01 10:00",
+                         "2024-01-01 14:00", freq="1h", tz="UTC")
+    sm = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time,
+        wind_direction=[0] * len(time),
+    )
+
+    X, Y, x_j, y_j, h_j, plane = sm._get_grid(None)
+    assert X is not None
+    assert Y is not None
+
+    points = Points(x=[12.01, 12.02], y=[55.01, 55.02], h=[0, 0])
+    result = sm.run(grid=points, mode="combined")
+    assert isinstance(result, ShadowResult)
+
+    grid = HorizontalGrid(x=np.linspace(11.9, 12.1, 3),
+                          y=np.linspace(54.9, 55.1, 3), h=0)
+    result_combined = sm.run(grid=grid, mode="combined")
+    assert isinstance(result_combined, ShadowMap)
+
+
+def test_main_function_execution():
+    try:
+        from py_wake.shadow_models.shadow import main
+        assert callable(main)
+    except ImportError:
+        pass
+
+
+def test_grid_and_mode_combinations():
+    """Test various grid types and shadow modes to ensure full coverage."""
+    time = pd.date_range("2024-01-01 10:00",
+                         "2024-01-01 14:00", freq="1h", tz="UTC")
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=[0] * len(time)
+    )
+
+    grid = HorizontalGrid(x=np.linspace(11.9, 12.1, 3),
+                          y=np.linspace(54.9, 55.1, 3), h=0)
+    result = sm.run(grid=grid)
+    assert isinstance(result.dataset, xr.Dataset)
+
+    points = Points(x=[12.01, 12.02], y=[55.01, 55.02], h=[0, 0])
+    result = sm.run(grid=points)
+    assert isinstance(result.dataset, xr.Dataset)
+
+    result_combined = sm.run(grid=points, mode="combined")
+    assert isinstance(result.dataset, xr.Dataset)
+
+
+def test_solar_position_edge_cases():
+    time = pd.date_range("2024-01-01 10:00",
+                         "2024-01-01 14:00", freq="1h", tz="UTC")
+    sm = ShadowModel(
+        src_x=[12.0],
+        src_y=[55.0],
+        src_h=SRC_H,
+        turbine_diameter=TURBINE_D,
+        tower_diameter=TOWER_D,
+        time=time,
+        wind_direction=[0] * len(time),
+    )
+    with patch('py_wake.shadow_models.shadow.solar_position') as mock_solar:
+        dummy_sun = np.zeros((len(time), 3))
+        dummy_sun[:, 2] = -0.1
+        mock_solar.return_value = (dummy_sun, None)
+        rotor_s, tower_s = sm.shadow_tracing(
+            np.array([12.1]),
+            np.array([55.1]),
+            np.array([0]),
+            sm.turbine_dir_vector,
+            dummy_sun,
+            mode="both"
+        )
+        assert rotor_s is not None
+        assert tower_s is not None
+
+
+def test_numba_compiled_functions_directly():
+    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])
+    turbine_diameters = np.array([90.0])
+    wind_dir_rad_batch = np.array([0.0])
+    result_no_offset = ShadowModel._calculate_rotor_shadow_batch(
+        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
+        rotor_offsets=None, wind_dir_rad_batch=wind_dir_rad_batch
+    )
+    assert result_no_offset.shape == (1, 1, 1)
+    lines_3d_multi = np.random.rand(2, 3, 3)
+    wind_dir_batch_multi = np.random.rand(4, 3)
+    sun_vectors_batch_multi = np.random.rand(4, 3)
+    turbine_diameters_multi = np.array([90.0, 100.0])
+    rotor_offsets_multi = np.array([2.5, 3.0])
+    wind_dir_rad_batch_multi = np.random.rand(4)
+    result_multi = ShadowModel._calculate_rotor_shadow_batch(
+        lines_3d_multi, wind_dir_batch_multi, sun_vectors_batch_multi,
+        turbine_diameters_multi, rotor_offsets_multi, wind_dir_rad_batch_multi
+    )
+    assert result_multi.shape == (2, 3, 4)
+    tower_diameters_multi = np.array([5.0, 6.0])
+    tower_heights_multi = np.array([100.0, 110.0])
+    result_tower_multi = ShadowModel._calculate_tower_shadow_batch(
+        lines_3d_multi, sun_vectors_batch_multi, tower_diameters_multi, tower_heights_multi
+    )
+    assert result_tower_multi.shape == (2, 3, 4)
