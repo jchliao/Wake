@@ -6,9 +6,6 @@ import pytest
 import pandas as pd
 import numpy as np
 from unittest.mock import patch
-import os
-# Disable JIT for coverage tracking of numba functions
-os.environ['NUMBA_DISABLE_JIT'] = '1'
 
 
 def test_basic_functionality(shadow_model):
@@ -65,7 +62,8 @@ DEFAULT_WD = [0] * len(DEFAULT_TIME)
 
 @pytest.fixture
 def default_time():
-    return pd.date_range("2024-01-01 10:00", "2024-01-01 14:00", freq="1h", tz="UTC")
+    return pd.date_range("2024-01-01 10:00",
+                         "2024-01-01 14:00", freq="1h", tz="UTC")
 
 
 @pytest.fixture
@@ -609,7 +607,7 @@ def test_batch_shadow_with_multiple_times():
         [[0.0, 1.0, 0.5], [0.5, 0.5, 0.7]])  # Multiple times
     turbine_diameters = np.array([90.0])
     rotor_offsets = np.array([2.5])
-    wind_dir_rad_batch = np.array([0.0, np.pi/4])  # Multiple angles
+    wind_dir_rad_batch = np.array([0.0, np.pi / 4])  # Multiple angles
 
     result = ShadowModel._calculate_rotor_shadow_batch(
         lines_3d, wind_dir_batch, sun_vectors_batch,
@@ -650,7 +648,8 @@ def test_grid_shape_handling():
 
 def test_shadow_calculation_integration():
     """Test shadow calculations through the main API to ensure numba functions are exercised."""
-    # Test through the main shadow_tracing method which calls the numba functions
+    # Test through the main shadow_tracing method which calls the numba
+    # functions
     time = pd.date_range("2024-01-01 12:00",
                          "2024-01-01 13:00", freq="1h", tz="UTC")
     sm = ShadowModel(

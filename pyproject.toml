@@ -87,3 +87,8 @@ py_wake = ['examples/data/iea37/*.yaml',
 
 [tool.setuptools_scm]
 version_file = "py_wake/version.py"
+
+[tool.pytest.ini_options]
+env = [
+    "NUMBA_DISABLE_JIT=1"
+]
