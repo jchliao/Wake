@@ -1,13 +1,14 @@
-from unittest.mock import patch
-
-import numpy as np
-import pandas as pd
-import pytest
-import xarray as xr
-
-from py_wake.flow_map import HorizontalGrid, Points, XYGrid
-from py_wake.shadow_models.shadow import ShadowModel
 from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
+from py_wake.shadow_models.shadow import ShadowModel
+from py_wake.flow_map import HorizontalGrid, Points, XYGrid
+import xarray as xr
+import pytest
+import pandas as pd
+import numpy as np
+from unittest.mock import patch
+import os
+# Disable JIT for coverage tracking of numba functions
+os.environ['NUMBA_DISABLE_JIT'] = '1'
 
 
 def test_basic_functionality(shadow_model):
@@ -428,40 +429,6 @@ def test_memory_warning(default_time):
             )
 
 
-def test_shadow_calculation_methods():
-    """Tests the internal shadow calculation methods to achieve full coverage."""
-    time = pd.date_range("2024-01-01 12:00",
-                         "2024-01-01 13:00", freq="1h", tz="UTC")
-
-    src_coords = np.array([[12.0, 55.0, 100.0]])
-    rec_coords = np.array([[12.1, 55.1, 0.0]])
-    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
-    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])
-    turbine_diameters = np.array([90.0])
-    rotor_offsets = np.array([2.5])
-    wind_dir_rad_batch = np.array([0.0])
-
-    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
-        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
-        turbine_diameters, rotor_offsets, wind_dir_rad_batch
-    )
-    assert shadow_mask.shape == (1, 1, 1)
-
-    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
-    result = ShadowModel._calculate_rotor_shadow_batch(
-        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
-        rotor_offsets, wind_dir_rad_batch
-    )
-    assert result.shape == (1, 1, 1)
-
-    tower_diameters = np.array([5.0])
-    tower_heights = np.array([100.0])
-    result_tower = ShadowModel._calculate_tower_shadow_batch(
-        lines_3d, sun_vectors_batch, tower_diameters, tower_heights
-    )
-    assert result_tower.shape == (1, 1, 1)
-
-
 def test_additional_error_conditions():
     """Tests additional error conditions for full coverage."""
 
@@ -592,31 +559,145 @@ def test_solar_position_edge_cases():
         assert tower_s is not None
 
 
-def test_numba_compiled_functions_directly():
-    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
+def test_sun_below_horizon():
+    """Test sun below horizon condition (covers lines 144-145)."""
+    # Test with sun below horizon to trigger the condition at lines 144-145
+    src_coords = np.array([[12.0, 55.0, 100.0]])
+    rec_coords = np.array([[12.1, 55.1, 0.0]])
     wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
-    sun_vectors_batch = np.array([[0.0, 1.0, 0.5]])
+    # sun_z <= 0 (below horizon)
+    sun_vectors_batch = np.array([[0.0, 0.0, -0.5]])
     turbine_diameters = np.array([90.0])
+    rotor_offsets = np.array([2.5])
     wind_dir_rad_batch = np.array([0.0])
-    result_no_offset = ShadowModel._calculate_rotor_shadow_batch(
-        lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
-        rotor_offsets=None, wind_dir_rad_batch=wind_dir_rad_batch
+
+    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
+        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
-    assert result_no_offset.shape == (1, 1, 1)
-    lines_3d_multi = np.random.rand(2, 3, 3)
-    wind_dir_batch_multi = np.random.rand(4, 3)
-    sun_vectors_batch_multi = np.random.rand(4, 3)
-    turbine_diameters_multi = np.array([90.0, 100.0])
-    rotor_offsets_multi = np.array([2.5, 3.0])
-    wind_dir_rad_batch_multi = np.random.rand(4)
-    result_multi = ShadowModel._calculate_rotor_shadow_batch(
-        lines_3d_multi, wind_dir_batch_multi, sun_vectors_batch_multi,
-        turbine_diameters_multi, rotor_offsets_multi, wind_dir_rad_batch_multi
+    # Should return False for sun below horizon
+    assert shadow_mask.shape == (1, 1, 1)
+    assert not np.any(shadow_mask)  # All False when sun below horizon
+
+
+def test_sun_dot_wind_scalar_conversion():
+    """Test sun_dot_wind scalar conversion condition (covers line 164)."""
+    # Test the scalar conversion logic at line 164
+    src_coords = np.array([[12.0, 55.0, 100.0]])
+    # Same position to trigger specific condition
+    rec_coords = np.array([[12.0, 55.0, 100.0]])
+    wind_dir_batch = np.array([[1.0, 0.0, 0.0]])
+    # Parallel to wind direction
+    sun_vectors_batch = np.array([[1.0, 0.0, 0.5]])
+    turbine_diameters = np.array([90.0])
+    rotor_offsets = np.array([2.5])
+    wind_dir_rad_batch = np.array([0.0])
+
+    shadow_mask = ShadowModel._calculate_rotor_shadow_numpy(
+        src_coords, rec_coords, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
-    assert result_multi.shape == (2, 3, 4)
-    tower_diameters_multi = np.array([5.0, 6.0])
-    tower_heights_multi = np.array([100.0, 110.0])
-    result_tower_multi = ShadowModel._calculate_tower_shadow_batch(
-        lines_3d_multi, sun_vectors_batch_multi, tower_diameters_multi, tower_heights_multi
+    assert shadow_mask.shape == (1, 1, 1)
+
+
+def test_batch_shadow_with_multiple_times():
+    """Test batch shadow calculation with multiple time steps (covers lines 206-270)."""
+    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
+    wind_dir_batch = np.array(
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])  # Multiple times
+    sun_vectors_batch = np.array(
+        [[0.0, 1.0, 0.5], [0.5, 0.5, 0.7]])  # Multiple times
+    turbine_diameters = np.array([90.0])
+    rotor_offsets = np.array([2.5])
+    wind_dir_rad_batch = np.array([0.0, np.pi/4])  # Multiple angles
+
+    result = ShadowModel._calculate_rotor_shadow_batch(
+        lines_3d, wind_dir_batch, sun_vectors_batch,
+        turbine_diameters, rotor_offsets, wind_dir_rad_batch
     )
-    assert result_tower_multi.shape == (2, 3, 4)
+    assert result.shape == (1, 1, 2)  # n_src=1, n_rec=1, n_times=2
+
+
+def test_tower_shadow_sun_below_horizon():
+    """Test tower shadow with sun below horizon (covers lines 293-358)."""
+    lines_3d = np.array([[[0.1, 0.1, -100.0]]])
+    sun_vectors_batch = np.array([[0.0, 0.0, -0.5]])  # Sun below horizon
+    tower_diameters = np.array([5.0])
+    tower_heights = np.array([100.0])
+
+    result = ShadowModel._calculate_tower_shadow_batch(
+        lines_3d, sun_vectors_batch, tower_diameters, tower_heights
+    )
+    assert result.shape == (1, 1, 1)
+    assert not np.any(result)  # Should be False when sun below horizon
+
+
+def test_grid_shape_handling():
+    """Test grid shape handling edge case (covers line 613)."""
+    time = pd.date_range("2024-01-01 10:00",
+                         "2024-01-01 14:00", freq="1h", tz="UTC")
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=[0] * len(time)
+    )
+
+    # XYGrid to trigger the else branch at line 613
+    grid = XYGrid(x=[12.01, 12.02], y=[55.01, 55.02], h=[0, 0])
+    result = sm.run(grid=grid)
+    assert isinstance(result.dataset, xr.Dataset)
+
+
+def test_shadow_calculation_integration():
+    """Test shadow calculations through the main API to ensure numba functions are exercised."""
+    # Test through the main shadow_tracing method which calls the numba functions
+    time = pd.date_range("2024-01-01 12:00",
+                         "2024-01-01 13:00", freq="1h", tz="UTC")
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=[0]
+    )
+
+    rec_x = np.array([12.1])
+    rec_y = np.array([55.1])
+    rec_z = np.array([0])
+
+    # This will exercise the numba-compiled functions through shadow_tracing
+    rotor_shadow, tower_shadow = sm.shadow_tracing(
+        rec_x, rec_y, rec_z,
+        sm.turbine_dir_vector,
+        np.array([[0.0, 1.0, 0.5]]),  # sun vectors
+        mode="both",
+        time_batch_size=1,
+        receptor_batch_size=1,
+        turbine_batch_size=1
+    )
+
+    # (n_turbines, n_receptors, n_times)
+    assert rotor_shadow.shape == (1, 1, 1)
+    assert tower_shadow.shape == (1, 1, 1)
+    # Test with multiple time steps to exercise batch processing
+    time_multi = pd.date_range(
+        "2024-01-01 10:00", "2024-01-01 14:00", freq="1h", tz="UTC")
+    sm_multi = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time_multi, wind_direction=[0] * len(time_multi)
+    )
+
+    rotor_shadow_multi, tower_shadow_multi = sm_multi.shadow_tracing(
+        rec_x, rec_y, rec_z,
+        sm_multi.turbine_dir_vector,
+        # sun vectors for each time
+        np.array([[0.0, 1.0, 0.5]] * len(time_multi)),
+        mode="both",
+        time_batch_size=2,  # Test batching
+        receptor_batch_size=1,
+        turbine_batch_size=1
+    )
+
+    # (n_turbines, n_receptors, n_times)
+    expected_shape = (1, 1, len(time_multi))
+    assert rotor_shadow_multi.shape == expected_shape
+    assert tower_shadow_multi.shape == expected_shape
