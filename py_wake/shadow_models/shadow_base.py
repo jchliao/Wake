@@ -974,8 +974,8 @@ class ShadowResult(ShadowBase):
                 crossing_data = []
 
                 for idx in indices:
-                    if (idx + 1 >= len(times)
-                            or not valid_time_mask[idx] or not valid_time_mask[idx + 1]):
+                    if (idx + 1 >= len(times) or
+                            not valid_time_mask[idx] or not valid_time_mask[idx + 1]):
                         continue
 
                     t1, t2 = pd.to_datetime(
