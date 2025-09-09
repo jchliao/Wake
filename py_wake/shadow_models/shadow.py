@@ -11,7 +11,6 @@ from py_wake.shadow_models.shadow_base import ShadowMap, ShadowResult
 from py_wake.shadow_models.suncalc import solar_position
 from py_wake.shadow_models.utm_converter import CoordinateConverter
 
-import numba
 from numba import njit, prange
 
 
@@ -80,7 +79,7 @@ class ShadowModel:
             self.time = self.time.tz_localize("UTC")
 
         if len(self.time) > 1:
-            time_diffs = np.diff(time)
+            time_diffs = np.diff(self.time)
             # All samples are consistent
             if not np.all(time_diffs == time_diffs[0]):
                 raise ValueError(
@@ -111,8 +110,6 @@ class ShadowModel:
 
         self.n_src = len(src_x)
         self.memory_warning_limit = 1  # GB
-
-    # NumPy helper removed; Numba implementation below is the reference
 
     @staticmethod
     @njit(parallel=True,
@@ -334,9 +331,24 @@ class ShadowModel:
         original_shape = rec_x.shape
         rec_x, rec_y, rec_z = map(np.ravel, (rec_x, rec_y, rec_z))
 
-        n_times = sun_vectors.shape[0]
         src_x, src_y, _, _ = self.src_converter.to_utm()
         n_turbines = len(src_x)
+        sun_vectors = np.asarray(sun_vectors)
+        if sun_vectors.shape[-1] != 3:
+            raise ValueError(
+                "sun_vectors must have last dimension of size 3 (x, y, z)")
+        if sun_vectors.ndim == 2:
+            # (n_times, 3) -> broadcast to (n_src, n_times, 3)
+            n_times = sun_vectors.shape[0]
+            sun_vectors = np.broadcast_to(
+                sun_vectors[np.newaxis, :, :], (n_turbines, n_times, 3)
+            )
+        elif sun_vectors.ndim == 3:
+            # (n_src, n_times, 3)
+            n_times = sun_vectors.shape[1]
+        else:
+            raise ValueError(
+                "sun_vectors must be 2D (n_times,3) or 3D (n_src,n_times,3)")
         n_receptors = len(rec_x)
 
         self.result_size_check(n_times, n_turbines, n_receptors, mode)
@@ -383,7 +395,8 @@ class ShadowModel:
                 s_slice = slice(s_start, s_end)
 
                 batch_wind_dir = wind_dir[time_slice]
-                batch_sun_vectors = sun_vectors[time_slice]
+                # (n_src_batch, n_times_batch, 3)
+                batch_sun_vectors_per_src = sun_vectors[s_slice, time_slice, :]
                 batch_rec_coords = all_rec_coords[r_start:r_end]
                 batch_src_coords = all_src_coords[s_start:s_end]
 
@@ -395,43 +408,46 @@ class ShadowModel:
                     mode.lower() in ["rotor", "both", "combined"] and
                     rotor_shadow is not None
                 ):
-                    result = self._calculate_rotor_shadow_batch(
-                        batch_lines_3d,
-                        batch_wind_dir,
-                        batch_sun_vectors,
-                        self.turbine_diameter,
-                        self.rotor_offset,
-                        self.wind_dir_rad[time_slice],
-                    )
-
-                    rotor_shadow[s_slice, r_slice, time_slice] = result
+                    for idx_s in range(s_end - s_start):
+                        result = self._calculate_rotor_shadow_batch(
+                            batch_lines_3d[idx_s:idx_s + 1, :, :],
+                            batch_wind_dir,
+                            batch_sun_vectors_per_src[idx_s],
+                            self.turbine_diameter[s_start +
+                                                  idx_s:s_start + idx_s + 1],
+                            self.rotor_offset[s_start +
+                                              idx_s:s_start + idx_s + 1],
+                            self.wind_dir_rad[time_slice],
+                        )
+                        rotor_shadow[s_start +
+                                     idx_s, r_slice, time_slice] = result[0]
 
                 if (
                     mode.lower() in ["tower", "both", "combined"] and
                     tower_shadow is not None
                 ):
-                    tower_shadow[s_slice, r_slice, time_slice] = (
-                        self._calculate_tower_shadow_batch(
-                            batch_lines_3d,
-                            batch_sun_vectors,
-                            self.tower_diameter,
+                    for idx_s in range(s_end - s_start):
+                        result_t = self._calculate_tower_shadow_batch(
+                            batch_lines_3d[idx_s:idx_s + 1, :, :],
+                            batch_sun_vectors_per_src[idx_s],
+                            self.tower_diameter[s_start +
+                                                idx_s:s_start + idx_s + 1],
                             (
-                                self.src_h[s_slice]
+                                self.src_h[s_start + idx_s:s_start + idx_s + 1]
                                 if hasattr(self.src_h, "__len__")
                                 else self.src_h
                             ),
                         )
-                    )
+                        tower_shadow[s_start +
+                                     idx_s, r_slice, time_slice] = result_t[0]
 
                 pbar.update(1)
-                pbar.set_description(
-                    f"Processing: time {
-                        t_start + 1}-{t_end}/{n_times}, "
-                    f"receptors {
-                        r_start + 1}-{r_end}/{n_receptors}, "
-                    f"turbines {
-                        s_start + 1}-{s_end}/{n_turbines}"
+                desc = (
+                    f"Processing: time {t_start + 1}-{t_end}/{n_times}, "
+                    f"receptors {r_start + 1}-{r_end}/{n_receptors}, "
+                    f"turbines {s_start + 1}-{s_end}/{n_turbines}"
                 )
+                pbar.set_description(desc)
 
         new_shape = (n_turbines,) + original_shape + (n_times,)
         if rotor_shadow is not None:
@@ -444,7 +460,7 @@ class ShadowModel:
     def result_size_check(self, n_times, n_turbines, n_receptors, mode):
         array_size = n_turbines * n_receptors * \
             n_times * np.dtype(np.bool_).itemsize
-        n_arrays = 2 if mode == "both" else 1
+        n_arrays = 2 if mode in ("both", "combined") else 1
         size_gb = array_size / (1024**3) * n_arrays
         if size_gb > self.memory_warning_limit:  # Warning threshold of 1GB
             warnings.warn(
@@ -644,9 +660,8 @@ class ShadowModel:
         rec_converter = CoordinateConverter(rec_x, rec_y, rec_crs)
 
         longitude, latitude = self.src_converter.to_wgs84()
-        sun_vectors, _ = solar_position(self.time, latitude[0], longitude[0])
-        # Remove the location dimension: (1, n_times, 3) -> (n_times, 3)
-        sun_vectors = sun_vectors[0]
+        # Compute sun vectors per turbine: (n_src, n_times, 3)
+        sun_vectors, _ = solar_position(self.time, latitude, longitude)
 
         rec_x, rec_y, _, _ = rec_converter.to_utm(
             *self.src_converter.get_zone())
@@ -659,7 +674,6 @@ class ShadowModel:
 def main():
     if __name__ == "__main__":
         from matplotlib.colors import LogNorm
-
         from py_wake.examples.data import example_data_path
         from py_wake.flow_map import XYGrid
         from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014

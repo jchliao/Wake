@@ -54,16 +54,16 @@ class ShadowBase:
         ShadowBase
             New instance with selected data
         """
-        original_dims = list(self.dataset.dims.keys())
+        original_dims = list(self.dataset.sizes.keys())
         dataset = self.dataset.isel(**kwargs)
 
-        squeezed_dims = [d for d in original_dims if d not in dataset.dims]
+        squeezed_dims = [d for d in original_dims if d not in dataset.sizes]
         if squeezed_dims:
             dataset = dataset.expand_dims(squeezed_dims)
 
-        if list(dataset.dims.keys()) != original_dims:
+        if list(dataset.sizes.keys()) != original_dims:
             dataset = dataset.transpose(
-                *[d for d in original_dims if d in dataset.dims])
+                *[d for d in original_dims if d in dataset.sizes])
 
         return self.__class__(dataset)
 
@@ -270,7 +270,8 @@ class ShadowBase:
             return getattr(self.dataset, name)
         except AttributeError:
             raise AttributeError(
-                f"Neither {self.__class__.__name__} nor its dataset has attribute '{name}'"
+                f"Neither {
+                    self.__class__.__name__} nor its dataset has attribute '{name}'"
             )
 
     def __getitem__(self, item):
@@ -729,7 +730,8 @@ class ShadowResult(ShadowBase):
                 turbine_x = np.atleast_1d(turbine_x)
                 turbine_y = np.atleast_1d(turbine_y)
 
-                for i, (x, y, wt_id) in enumerate(zip(turbine_x, turbine_y, turbine_ids)):
+                for i, (x, y, wt_id) in enumerate(
+                        zip(turbine_x, turbine_y, turbine_ids)):
                     ax.annotate(
                         f"wt{wt_id}",
                         xy=(x, y),
@@ -972,7 +974,8 @@ class ShadowResult(ShadowBase):
                 crossing_data = []
 
                 for idx in indices:
-                    if (idx + 1 >= len(times) or not valid_time_mask[idx] or not valid_time_mask[idx + 1]):
+                    if (idx + 1 >= len(times)
+                            or not valid_time_mask[idx] or not valid_time_mask[idx + 1]):
                         continue
 
                     t1, t2 = pd.to_datetime(
@@ -999,7 +1002,8 @@ class ShadowResult(ShadowBase):
                     while i < len(x_dates):
                         seg_x, seg_y = [x_dates[i]], [y_minutes[i]]
                         j = i + 1
-                        while (j < len(x_dates) and abs(y_minutes[j] - y_minutes[j - 1]) < max(minutes_per_day / 3, 240) and (x_dates[j] - x_dates[j - 1]) < 1.5):
+                        while (j < len(x_dates) and abs(y_minutes[j] - y_minutes[j - 1]) < max(
+                                minutes_per_day / 3, 240) and (x_dates[j] - x_dates[j - 1]) < 1.5):
                             seg_x.append(x_dates[j])
                             seg_y.append(y_minutes[j])
                             j += 1
