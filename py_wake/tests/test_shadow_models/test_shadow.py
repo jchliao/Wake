@@ -837,3 +837,67 @@ def test_shadow_calculation_integration():
     expected_shape = (1, 1, len(time_multi))
     assert rotor_shadow_multi.shape == expected_shape
     assert tower_shadow_multi.shape == expected_shape
+
+
+def test_shadow_freq_numpy_timedelta_branch():
+    """Covers ShadowModel.__init__ numpy timedelta64 fallback (lines 89-90)."""
+    # Patch np.diff to return numpy timedelta64 values so .total_seconds is
+    # missing
+    with patch('py_wake.shadow_models.shadow.np.diff',
+               return_value=np.array([np.timedelta64(3600, 's')])):
+        time = pd.date_range('2024-01-01', periods=2, freq='h', tz='UTC')
+        sm = ShadowModel(
+            src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+            turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+            time=time, wind_direction=[0, 0]
+        )
+        assert sm.freq == 1.0
+
+
+def test_shadow_tracing_invalid_sun_vectors_last_dim():
+    """Covers last-dimension validation error (line 338)."""
+    time = pd.date_range('2024-01-01', periods=2, freq='h', tz='UTC')
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=[0, 0]
+    )
+    rec_x = np.array([12.0])
+    rec_y = np.array([55.0])
+    rec_z = np.array([0.0])
+    wind_dir = sm.turbine_dir_vector[:2]
+    bad = np.zeros((2, 2))  # last dim != 3
+    with pytest.raises(ValueError, match="last dimension of size 3"):
+        sm.shadow_tracing(
+            rec_x,
+            rec_y,
+            rec_z,
+            wind_dir,
+            bad,
+            mode='rotor',
+            verbose=False)
+
+
+def test_shadow_tracing_invalid_sun_vectors_ndim():
+    """Covers ndim validation error path (line 350)."""
+    time = pd.date_range('2024-01-01', periods=2, freq='h', tz='UTC')
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=[0, 0]
+    )
+    rec_x = np.array([12.0])
+    rec_y = np.array([55.0])
+    rec_z = np.array([0.0])
+    wind_dir = sm.turbine_dir_vector[:2]
+    # ndim=4 with last dim 3 -> triggers ndim error branch
+    bad = np.zeros((1, 2, 1, 3))
+    with pytest.raises(ValueError, match="must be 2D.*or 3D"):
+        sm.shadow_tracing(
+            rec_x,
+            rec_y,
+            rec_z,
+            wind_dir,
+            bad,
+            mode='rotor',
+            verbose=False)
