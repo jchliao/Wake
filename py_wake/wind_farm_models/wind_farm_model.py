@@ -70,7 +70,8 @@ class WindFarmModel(ABC):
         wd, ws = self.site.get_defaults(wd, ws)
         I, L, K, = len(x), len(np.atleast_1d(wd)), (1,
                                                     len(np.atleast_1d(ws)))[time is False]
-        if len([k for k in kwargs if 'yaw' in k.lower() and k != 'yaw' and not k.startswith('yawc_')]):
+        if len([k for k in kwargs if 'yaw' in k.lower()
+               and k != 'yaw' and not k.startswith('yawc_')]):
             raise ValueError(
                 'Custom *yaw*-keyword arguments not allowed to avoid confusion with the default "yaw" keyword')
         kwargs.update(dict(x=x, y=y, h=h))
@@ -302,7 +303,8 @@ class WindFarmModel(ABC):
             from tqdm import tqdm
 
             def map_func(f, iter):
-                return tqdm(map(f, iter), total=len(iter), disable=not self.verbose)
+                return tqdm(map(f, iter), total=len(
+                    iter), disable=not self.verbose)
 
         if time is False:
             # (wd x ws) matrix
@@ -519,7 +521,8 @@ class SimulationResult(xr.Dataset):
             If True, wake loss is included, i.e. power is calculated using local effective wind speed\n
             If False, wake loss is neglected, i.e. power is calculated using local free flow wind speed
          """
-        return self.aep(normalize_probabilities=normalize_probabilities, with_wake_loss=with_wake_loss).ilk()
+        return self.aep(normalize_probabilities=normalize_probabilities,
+                        with_wake_loss=with_wake_loss).ilk()
 
     def aep(self, normalize_probabilities=False, with_wake_loss=True,
             hours_pr_year=24 * 365, linear_power_segments=False):
@@ -556,7 +559,8 @@ class SimulationResult(xr.Dataset):
                 self.Weibull_k.ilk())
             aep = weighted_power * self.Sector_frequency.ilk() * hours_pr_year * 1e-9
             ws = (self.ws.values[1:] + self.ws.values[:-1]) / 2
-            return xr.DataArray(aep, [('wt', self.wt.values), ('wd', self.wd.values), ('ws', ws)])
+            return xr.DataArray(
+                aep, [('wt', self.wt.values), ('wd', self.wd.values), ('ws', ws)])
         else:
             weighted_power = power_ilk * self.P.ilk() / norm
         if 'time' in self.dims and weighted_power.shape[2] == 1:
@@ -567,7 +571,8 @@ class SimulationResult(xr.Dataset):
                             name='AEP [GWh]',
                             attrs={'Description': 'Annual energy production [GWh]'})
 
-    def loads(self, method, lifetime_years=20, n_eq_lifetime=1e7, normalize_probabilities=False, softmax_base=None):
+    def loads(self, method, lifetime_years=20, n_eq_lifetime=1e7,
+              normalize_probabilities=False, softmax_base=None):
         assert method in ['TwoWT', 'OneWT_WDAvg', 'OneWT']
         wt = self.windFarmModel.windTurbines
 
@@ -625,7 +630,8 @@ class SimulationResult(xr.Dataset):
                     if k[-4:] == 'ijlk':
                         return fix_shape(v, ws_iilk)
                     else:
-                        return np.broadcast_to(fix_shape(v, WS_eff_ilk)[na], (I, I, L, K))
+                        return np.broadcast_to(
+                            fix_shape(v, WS_eff_ilk)[na], (I, I, L, K))
                 kwargs_iilk = {k: _fix_shape(k, v)
                                for k, v in kwargs.items()
                                if k in wt.loadFunction.required_inputs + wt.loadFunction.optional_inputs}
@@ -693,14 +699,17 @@ class SimulationResult(xr.Dataset):
                                                     spl_jlkf.reshape(X.shape + (spl_jlkf.shape[1:])))},
                           coords={'x': X[0], 'y': Y[:, 0], 'wd': self.wd, 'ws': self.ws, 'freq': nm.freqs})
 
-    def shadow_model(self, src_crs="EPSG:4326", shadowModel=ShadowModel):
+    def shadow_model(self, src_crs="EPSG:4326", shadowModel=ShadowModel,
+                     min_sun_elevation=0.0, max_distance=None):
         return shadowModel(src_x=self.x.values, src_y=self.y.values, src_h=np.array(self.h.values), src_crs=src_crs,
                            turbine_diameter=self.windFarmModel.windTurbines.diameter(
                                self.type),
                            tower_diameter=self.windFarmModel.windTurbines.tower_diameter,
                            time=self.time.values,
                            wind_direction=self.wd.values,
-                           elevation_function=self.windFarmModel.site.elevation)
+                           elevation_function=self.windFarmModel.site.elevation,
+                           min_sun_elevation=min_sun_elevation,
+                           max_distance=max_distance)
 
     def flow_box(self, x, y, h, wd=None, ws=None, time=None):
         X, Y, H = np.meshgrid(x, y, h)
@@ -735,7 +744,8 @@ class SimulationResult(xr.Dataset):
     @property
     def wt_kwargs(self):
         wt_kwargs = {}
-        for opt, lst in zip([False, True], self.windFarmModel.windTurbines.function_inputs):
+        for opt, lst in zip([False, True],
+                            self.windFarmModel.windTurbines.function_inputs):
             for k in lst:
                 if k not in wt_kwargs:
                     if k in self:
@@ -834,7 +844,8 @@ class SimulationResult(xr.Dataset):
 
         lw_j, WS_eff_jlk, TI_eff_jlk = self.windFarmModel._flow_map(
             x_j, y_j, h_j, sim_res, D_dst=D_dst)
-        return FlowMap(sim_res, X, Y, lw_j, WS_eff_jlk, TI_eff_jlk, plane=plane)
+        return FlowMap(sim_res, X, Y, lw_j, WS_eff_jlk,
+                       TI_eff_jlk, plane=plane)
 
     def _wd_ws(self, wd, ws):
         if wd is None:
@@ -873,7 +884,8 @@ class SimulationResult(xr.Dataset):
 
         return sim_res
 
-    def sel(self, indexers=None, method=None, tolerance=None, drop=False, **indexers_kwargs):
+    def sel(self, indexers=None, method=None,
+            tolerance=None, drop=False, **indexers_kwargs):
         res = xr.Dataset.sel(self, indexers=indexers, method=method,
                              tolerance=tolerance, drop=drop, **indexers_kwargs)
         for n in self.__slots__:
@@ -892,7 +904,9 @@ def main():
         x, y = site.initial_position.T
         windTurbines = IEA37_WindTurbines()
         with warnings.catch_warnings():
-            warnings.filterwarnings('ignore', 'The .* model is not representative of the setup used in the literature')
+            warnings.filterwarnings(
+                'ignore',
+                'The .* model is not representative of the setup used in the literature')
             wind_farm_model = IEA37SimpleBastankhahGaussian(site, windTurbines)
         simulation_result = wind_farm_model(x, y)
         fm = simulation_result.flow_map(wd=30)

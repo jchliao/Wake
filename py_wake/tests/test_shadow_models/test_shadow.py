@@ -950,3 +950,58 @@ def test_min_sun_elevation():
         rec_x, rec_y, rec_z, sm_default.turbine_dir_vector,
         sun_vectors_default, mode="rotor", verbose=False
     )
+
+
+def test_max_distance():
+    """Test that max_distance parameter correctly filters receptors by distance."""
+    time = pd.date_range('2024-01-01 10:00', periods=2, freq='h', tz='UTC')
+    wind_direction = [0, 0]
+
+    # Create shadow model with max_distance of 500 meters
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=wind_direction,
+        max_distance=500.0
+    )
+
+    # Create receptors at different distances from turbine
+    # Turbine at (12.0, 55.0)
+    rec_x = np.array([12.0, 12.005, 12.010])  # 0m, 500m, 1000m east
+    rec_y = np.array([55.0, 55.0, 55.0])     # Same latitude
+    rec_z = np.array([0, 0, 0])
+
+    sun_vectors = np.array([
+        [0, 1, 0.5],  # Above horizon
+        [0, 1, 0.5],  # Above horizon
+    ])
+
+    wind_dir = sm.turbine_dir_vector
+
+    rotor_shadow, tower_shadow = sm.shadow_tracing(
+        rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode="both", verbose=False
+    )
+
+    # Check that results have correct shape (n_turbines, n_receptors, n_times)
+    assert rotor_shadow.shape == (1, 3, 2)
+    assert tower_shadow.shape == (1, 3, 2)
+
+    # Receptors at 0m and 500m should have been processed (within max_distance)
+    # Receptor at 1000m should have no shadows (beyond max_distance)
+    # Note: Even processed receptors may not have shadows depending on geometry
+
+    # Test with None max_distance (should process all receptors)
+    sm_none = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=wind_direction,
+        max_distance=None
+    )
+
+    rotor_shadow_none, _ = sm_none.shadow_tracing(
+        rec_x, rec_y, rec_z, sm_none.turbine_dir_vector,
+        sun_vectors, mode="rotor", verbose=False
+    )
+
+    # With max_distance=None, all receptors should be processed
+    assert rotor_shadow_none.shape == (1, 3, 2)

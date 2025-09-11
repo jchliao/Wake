@@ -28,6 +28,7 @@ class ShadowModel:
         src_crs="EPSG:4326",
         elevation_function=lambda x, y: np.zeros(np.shape(x)),
         min_sun_elevation=0.0,
+        max_distance=None,
     ):
         """
         Model for calculating shadow flicker from wind turbines.
@@ -63,9 +64,14 @@ class ShadowModel:
             Minimum sun elevation angle (in degrees) required for shadow calculation.
             Sun positions below this elevation will be ignored. Default is 0.0
             (horizon).
+        max_distance : float or None, optional
+            Maximum distance (in meters) from turbine center for shadow calculation.
+            Receptors beyond this distance will not have shadows calculated.
+            If None, all receptors will be processed. Default is None.
         """
         self.elevation_function = elevation_function
         self.min_sun_elevation = np.radians(min_sun_elevation)
+        self.max_distance = max_distance
         self.src_x, self.src_y = src_x, src_y
         if src_crs != "EPSG:4326":
             raise ValueError(
@@ -115,7 +121,7 @@ class ShadowModel:
             )
 
         self.n_src = len(src_x)
-        self.memory_warning_limit = 1  # GB
+        self.memory_warning_limit = 2  # GB, maybe should not be hardcoded
 
     @staticmethod
     @njit(parallel=True,
@@ -373,13 +379,27 @@ class ShadowModel:
         all_rec_coords = np.column_stack((rec_x, rec_y, rec_z))
         all_src_coords = np.column_stack((src_x, src_y, self.src_z))
 
+        if self.max_distance is not None:
+            distances = np.sqrt((rec_x[:, None] - src_x[None, :])**2 +
+                                (rec_y[:, None] - src_y[None, :])**2)
+            within_distance = np.any(distances <= self.max_distance, axis=1)
+            receptor_mask = within_distance
+            original_indices = np.arange(n_receptors)[receptor_mask]
+            filtered_rec_coords = all_rec_coords[receptor_mask]
+            filtered_n_receptors = len(filtered_rec_coords)
+        else:
+            receptor_mask = np.ones(n_receptors, dtype=bool)
+            original_indices = np.arange(n_receptors)
+            filtered_rec_coords = all_rec_coords
+            filtered_n_receptors = n_receptors
+
         time_batches = [
             (t, min(t + time_batch_size, n_times))
             for t in range(0, n_times, time_batch_size)
         ]
         receptor_batches = [
-            (r, min(r + receptor_batch_size, n_receptors))
-            for r in range(0, n_receptors, receptor_batch_size)
+            (r, min(r + receptor_batch_size, filtered_n_receptors))
+            for r in range(0, filtered_n_receptors, receptor_batch_size)
         ]
         turbine_batches = [
             (s, min(s + turbine_batch_size, n_turbines))
@@ -405,8 +425,8 @@ class ShadowModel:
                 batch_wind_dir = wind_dir[time_slice]
                 # (n_src_batch, n_times_batch, 3)
                 batch_sun_vectors_per_src = sun_vectors[s_slice, time_slice, :]
-                batch_rec_coords = all_rec_coords[r_start:r_end]
-                batch_src_coords = all_src_coords[s_start:s_end]
+                batch_rec_coords = filtered_rec_coords[r_slice]
+                batch_src_coords = all_src_coords[s_slice]
 
                 batch_src_reshaped = batch_src_coords.reshape(-1, 1, 3)
                 batch_rec_reshaped = batch_rec_coords.reshape(1, -1, 3)
@@ -428,8 +448,11 @@ class ShadowModel:
                             self.wind_dir_rad[time_slice],
                             self.min_sun_elevation,
                         )
-                        rotor_shadow[s_start +
-                                     idx_s, r_slice, time_slice] = result[0]
+                        # Map results back to original receptor indices
+                        original_receptor_indices = original_indices[r_slice]
+                        rotor_shadow[s_start + idx_s,
+                                     original_receptor_indices,
+                                     time_slice] = result[0]
 
                 if (
                     mode.lower() in ["tower", "both", "combined"] and
@@ -448,13 +471,16 @@ class ShadowModel:
                             ),
                             self.min_sun_elevation,
                         )
-                        tower_shadow[s_start +
-                                     idx_s, r_slice, time_slice] = result_t[0]
+                        # Map results back to original receptor indices
+                        original_receptor_indices = original_indices[r_start:r_end]
+                        tower_shadow[s_start + idx_s,
+                                     original_receptor_indices,
+                                     time_slice] = result_t[0]
 
                 pbar.update(1)
                 desc = (
                     f"Processing: time {t_start + 1}-{t_end}/{n_times}, "
-                    f"receptors {r_start + 1}-{r_end}/{n_receptors}, "
+                    f"receptors {r_start + 1}-{r_end}/{filtered_n_receptors}, "
                     f"turbines {s_start + 1}-{s_end}/{n_turbines}"
                 )
                 pbar.set_description(desc)
