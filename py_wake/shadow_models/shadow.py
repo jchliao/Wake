@@ -27,6 +27,7 @@ class ShadowModel:
         rotor_offset=None,
         src_crs="EPSG:4326",
         elevation_function=lambda x, y: np.zeros(np.shape(x)),
+        min_sun_elevation=0.0,
     ):
         """
         Model for calculating shadow flicker from wind turbines.
@@ -58,8 +59,13 @@ class ShadowModel:
         elevation_function : callable, optional
             Function to calculate terrain elevation, by default returns zero
             elevation
+        min_sun_elevation : float, optional
+            Minimum sun elevation angle (in degrees) required for shadow calculation.
+            Sun positions below this elevation will be ignored. Default is 0.0
+            (horizon).
         """
         self.elevation_function = elevation_function
+        self.min_sun_elevation = np.radians(min_sun_elevation)
         self.src_x, self.src_y = src_x, src_y
         if src_crs != "EPSG:4326":
             raise ValueError(
@@ -119,7 +125,7 @@ class ShadowModel:
           boundscheck=False)
     def _calculate_rotor_shadow_batch(
         lines_3d, wind_dir_batch, sun_vectors_batch, turbine_diameters,
-        rotor_offsets=None, wind_dir_rad_batch=None
+        rotor_offsets=None, wind_dir_rad_batch=None, min_sun_elevation=0.0
     ):
         """
         Numba implementation of rotor shadow calculation with optional rotor offset.
@@ -131,6 +137,7 @@ class ShadowModel:
         - turbine_diameters: (n_src,) turbine diameters
         - rotor_offsets: (n_src,) rotor offset distances (optional)
         - wind_dir_rad_batch: (n_times,) wind direction angles in radians (optional)
+        - min_sun_elevation: float, minimum sun elevation angle in radians (optional, converted from degrees in __init__)
 
         Returns:
         - result: (n_src, n_rec, n_times) boolean shadow mask
@@ -153,8 +160,8 @@ class ShadowModel:
         rotor_radii_sq = (turbine_diameters / 2.0) ** 2
 
         for t in prange(n_times):
-            if sun_z[t] <= 0:
-                continue  # Sun below horizon
+            if sun_z[t] <= min_sun_elevation:
+                continue  # Sun below minimum elevation
 
             sun_x_t = sun_x[t]
             sun_y_t = sun_y[t]
@@ -208,7 +215,7 @@ class ShadowModel:
           nogil=True,
           boundscheck=False)
     def _calculate_tower_shadow_batch(
-        lines_3d, sun_vectors_batch, tower_diameters, tower_heights
+        lines_3d, sun_vectors_batch, tower_diameters, tower_heights, min_sun_elevation=0.0
     ):
         """
         Numba implementation of tower shadow calculation.
@@ -218,6 +225,7 @@ class ShadowModel:
         - sun_vectors_batch: (n_times, 3) sun vectors
         - tower_diameters: (n_src,) tower diameters
         - tower_heights: (n_src,) tower heights
+        - min_sun_elevation: float, minimum sun elevation angle in radians (optional, converted from degrees in __init__)
 
         Returns:
         - result: (n_src, n_rec, n_times) boolean shadow mask
@@ -235,8 +243,8 @@ class ShadowModel:
         tower_half_heights = tower_heights / 2.0
 
         for t in prange(n_times):
-            if sun_z[t] <= 0:
-                continue  # Sun below horizon
+            if sun_z[t] <= min_sun_elevation:
+                continue  # Sun below minimum elevation
 
             sun_xy_norm = np.sqrt(sun_x[t]**2 + sun_y[t]**2)
             if sun_xy_norm < 1e-10:
@@ -418,6 +426,7 @@ class ShadowModel:
                             self.rotor_offset[s_start +
                                               idx_s:s_start + idx_s + 1],
                             self.wind_dir_rad[time_slice],
+                            self.min_sun_elevation,
                         )
                         rotor_shadow[s_start +
                                      idx_s, r_slice, time_slice] = result[0]
@@ -437,6 +446,7 @@ class ShadowModel:
                                 if hasattr(self.src_h, "__len__")
                                 else self.src_h
                             ),
+                            self.min_sun_elevation,
                         )
                         tower_shadow[s_start +
                                      idx_s, r_slice, time_slice] = result_t[0]

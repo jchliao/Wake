@@ -901,3 +901,52 @@ def test_shadow_tracing_invalid_sun_vectors_ndim():
             bad,
             mode='rotor',
             verbose=False)
+
+
+def test_min_sun_elevation():
+    """Test that min_sun_elevation parameter correctly filters shadow calculations."""
+    time = pd.date_range('2024-01-01 10:00', periods=3, freq='h', tz='UTC')
+    wind_direction = [0, 0, 0]
+
+    sm = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time, wind_direction=wind_direction,
+        min_sun_elevation=5.0
+    )
+
+    rec_x = np.array([12.1])
+    rec_y = np.array([55.0])
+    rec_z = np.array([0])
+
+    sun_vectors = np.array([
+        [0, 1, -0.1],  # Below horizon - should be ignored
+        # Above horizon but below min elevation (5°) - should be ignored
+        [0, 1, 0.05],
+        [0, 1, 0.2],   # Above min elevation (5°) - should be processed
+    ])
+
+    wind_dir = sm.turbine_dir_vector
+
+    rotor_shadow, tower_shadow = sm.shadow_tracing(
+        rec_x, rec_y, rec_z, wind_dir, sun_vectors, mode="both", verbose=False
+    )
+
+    assert not rotor_shadow[0, 0, 0]  # Below horizon
+    assert not rotor_shadow[0, 0, 1]  # Below min elevation (5°)
+
+    sm_default = ShadowModel(
+        src_x=[12.0], src_y=[55.0], src_h=SRC_H,
+        turbine_diameter=TURBINE_D, tower_diameter=TOWER_D,
+        time=time[:2], wind_direction=wind_direction[:2]
+    )
+
+    sun_vectors_default = np.array([
+        [0, 1, 0.0],  # At horizon - should be processed with default
+        [0, 1, 0.05],  # Above horizon - should be processed
+    ])
+
+    rotor_shadow_default, _ = sm_default.shadow_tracing(
+        rec_x, rec_y, rec_z, sm_default.turbine_dir_vector,
+        sun_vectors_default, mode="rotor", verbose=False
+    )
