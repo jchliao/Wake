@@ -70,8 +70,8 @@ class WindFarmModel(ABC):
         wd, ws = self.site.get_defaults(wd, ws)
         I, L, K, = len(x), len(np.atleast_1d(wd)), (1,
                                                     len(np.atleast_1d(ws)))[time is False]
-        if len([k for k in kwargs if 'yaw' in k.lower()
-               and k != 'yaw' and not k.startswith('yawc_')]):
+        if len([k for k in kwargs if 'yaw' in k.lower() and
+               k != 'yaw' and not k.startswith('yawc_')]):
             raise ValueError(
                 'Custom *yaw*-keyword arguments not allowed to avoid confusion with the default "yaw" keyword')
         kwargs.update(dict(x=x, y=y, h=h))
