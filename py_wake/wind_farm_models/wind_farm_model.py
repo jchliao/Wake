@@ -315,10 +315,12 @@ class WindFarmModel(ABC):
         ws_i = np.linspace(0, len(ws) + 1, ws_chunks + 1).astype(int)
 
         if time is False:
+            # (wd x ws) vector
             slice_lst = [(slice(wd_i0, wd_i1), slice(ws_i0, ws_i1))
                          for wd_i0, wd_i1 in zip(wd_i[:-1], wd_i[1:])
                          for ws_i0, ws_i1 in zip(ws_i[:-1], ws_i[1:])]
         else:
+            # (wd, ws) vector
             slice_lst = [(slice(wd_i0, wd_i1), slice(wd_i0, wd_i1))
                          for wd_i0, wd_i1 in zip(wd_i[:-1], wd_i[1:])]
 
@@ -339,21 +341,14 @@ class WindFarmModel(ABC):
                 return arg[:, :, ws_slice]
             elif s == (L,):
                 return arg[wd_slice]
-            else:
+            # elif s == (L, K):
+            #     return arg[wd_slice][:, ws_slice]
+            else:  # pragma: no cover
                 raise ValueError(f'Shape, {s}, of argument {k} is invalid')
 
-        arg_lst = [
-            {
-                "wd": wd[wd_slice],
-                "ws": ws[ws_slice],
-                "time": get_subtask_arg("time", time, wd_slice, ws_slice),
-                **{
-                    k: get_subtask_arg(k, v, wd_slice, ws_slice)
-                    for k, v in kwargs.items()
-                },
-            }
-            for wd_slice, ws_slice in slice_lst
-        ]
+        arg_lst = [{'wd': wd[wd_slice], 'ws': ws[ws_slice], 
+                    'time': get_subtask_arg('time', time, wd_slice, ws_slice),
+                    **{k: get_subtask_arg(k, v, wd_slice, ws_slice) for k, v in kwargs.items()}} for wd_slice, ws_slice in slice_lst]
 
         if USE_MPI and size > 1:
 
