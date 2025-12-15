@@ -1,5 +1,6 @@
 import multiprocessing
 from abc import ABC, abstractmethod
+import os
 
 import xarray as xr
 from numpy import atleast_1d
@@ -18,10 +19,8 @@ from py_wake.wind_turbines import WindTurbines
 
 try:
     from mpi4py import MPI
-    import os
-    USE_MPI = True and (os.environ.get("PYWAKE_MPI", "0") == "1")
 except ImportError:
-    USE_MPI = False
+    MPI = None
 
 
 class WindFarmModel(ABC):
@@ -294,15 +293,13 @@ class WindFarmModel(ABC):
     def _multiprocessing_chunks(
         self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs
     ):
-        if USE_MPI:
+        if MPI is not None and os.environ.get("PYWAKE_MPI", "0") == "1":
             comm = MPI.COMM_WORLD
             rank = comm.Get_rank()
             size = comm.Get_size()
             n_cpu = size
         else:
-            comm = None
-            rank = 0
-            size = 1
+            size = 0
             n_cpu = n_cpu or multiprocessing.cpu_count()
 
         wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
@@ -315,7 +312,7 @@ class WindFarmModel(ABC):
         ws_i = np.linspace(0, len(ws) + 1, ws_chunks + 1).astype(int)
 
         if time is False:
-            # (wd x ws) vector
+            # (wd x ws) matrix
             slice_lst = [(slice(wd_i0, wd_i1), slice(ws_i0, ws_i1))
                          for wd_i0, wd_i1 in zip(wd_i[:-1], wd_i[1:])
                          for ws_i0, ws_i1 in zip(ws_i[:-1], ws_i[1:])]
@@ -346,11 +343,11 @@ class WindFarmModel(ABC):
             else:  # pragma: no cover
                 raise ValueError(f'Shape, {s}, of argument {k} is invalid')
 
-        arg_lst = [{'wd': wd[wd_slice], 'ws': ws[ws_slice], 
+        arg_lst = [{'wd': wd[wd_slice], 'ws': ws[ws_slice],
                     'time': get_subtask_arg('time', time, wd_slice, ws_slice),
                     **{k: get_subtask_arg(k, v, wd_slice, ws_slice) for k, v in kwargs.items()}} for wd_slice, ws_slice in slice_lst]
 
-        if USE_MPI and size > 1:
+        if MPI and size > 1:
 
             def mpi_map_func(f, iter_args):
                 iter_args = list(iter_args)
@@ -367,7 +364,7 @@ class WindFarmModel(ABC):
                 return results
 
             map_func = mpi_map_func
-        elif n_cpu > 1 and not USE_MPI:
+        elif n_cpu > 1:
             map_func = get_pool_map(n_cpu)
         else:
             from tqdm import tqdm

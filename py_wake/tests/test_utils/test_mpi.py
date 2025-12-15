@@ -5,14 +5,11 @@ import time
 
 try:
     from mpi4py import MPI
-    import os
-
-    USE_MPI = True and (os.environ.get("PYWAKE_MPI", "0") == "1")
 except ImportError:
-    USE_MPI = False
+    MPI = None
 
 
-if USE_MPI:
+if MPI:
 
     def test_mpi_wind_farm_model():
         comm = MPI.COMM_WORLD
@@ -26,7 +23,7 @@ if USE_MPI:
 
         np.random.seed(0)
         n = 2000
-        use_time = True
+        use_time = False
         wss = np.random.uniform(0, 15, n) if use_time else None
         wds = np.random.uniform(0, 360, n) if use_time else None
         if rank == 0:
@@ -35,17 +32,16 @@ if USE_MPI:
         # now need to set n_cpu > 1 to enable MPI parallelization
         aep = wf_model(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4).aep()
         jac_full = (
-            wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4)
-            * 1e6
+            wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4) * 1e6
         )
         if rank == 0:
             elapsed = time.time() - start
             print(f"Runtime: {elapsed:.4f} seconds")
 
+        # serial run
         aep_reff = wf_model(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=1).aep()
-        jac_reff = (  # serial run
-            wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=1)
-            * 1e6
+        jac_reff = (
+            wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=1) * 1e6
         )
         if rank == 0:
             np.testing.assert_allclose(
