@@ -935,9 +935,9 @@ class All2AllIterative(EngineeringWindFarmModel):
             self.blockage_deficitModel = None
             dw_order_indices_ld = self.site.distance.dw_order_indices(kwargs['x_ilk'], kwargs['y_ilk'], wd)[:, 0]
             self.direction = 'down'
-            WS_eff_ilk = PropagateUpDownIterative._propagate_deficit(
+            WS_eff_ilk, TI_eff_ilk = PropagateUpDownIterative._propagate_deficit(
                 self, wd, dw_order_indices_ld, WD_ilk=WD_ilk, WS_ilk=WS_ilk, TI_ilk=TI_ilk,
-                WS_eff_ilk=WS_eff_ilk, TI_eff_ilk=TI_eff_ilk, D_i=D_i, I=I, L=L, K=K, time=time, **kwargs)[0]
+                WS_eff_ilk=WS_eff_ilk, TI_eff_ilk=TI_eff_ilk, D_i=D_i, I=I, L=L, K=K, time=time, **kwargs)[:2]
             self.blockage_deficitModel = blockage_deficitModel
         elif np.all(WS_eff_ilk == 0):
             WS_eff_ilk = WS_ILK + 0.
@@ -945,11 +945,6 @@ class All2AllIterative(EngineeringWindFarmModel):
             WS_eff_ilk = np.zeros((I, L, K)) + WS_eff_ilk
 
         WS_eff_ilk = WS_eff_ilk.astype(dtype)
-        WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
-        diff_lk = np.zeros((L, K))
-        diff_lk_last = None
-        max_diff_last = None
-        a = 1
 
         dst_xyh_jlk = [kwargs[k + '_ilk'] for k in 'xyh']
         dw_iilk, hcw_iilk, dh_iilk = self.site.distance(*[kwargs[k + '_ilk'] for k in 'xyh'],
@@ -969,8 +964,8 @@ class All2AllIterative(EngineeringWindFarmModel):
 
             ct_ilk_idle = np.min([get_ct(ws) for ws in np.arange(0, 26)], 0)
 
-        unstable_lk = np.zeros((L, K), dtype=bool)
-        ioff = np.broadcast_to(ct_ilk, (I, L, K)) < -1  # index of off/idling turbines
+        self.unstable_lk = np.zeros((L, K), dtype=bool)
+        self.ioff = np.broadcast_to(ct_ilk, (I, L, K)) < -1  # index of off/idling turbines
         model_kwargs = {'WS_ilk': WS_ilk,
                         'WS_eff_ilk': WS_eff_ilk,
                         'WS_jlk': WS_ilk,
@@ -997,18 +992,19 @@ class All2AllIterative(EngineeringWindFarmModel):
         cw_iilk = np.sqrt(hcw_iilk**2 + dh_iilk**2)
 
         i2i_zero = ~np.eye(I).astype(bool)[:, :, na, na]
+        self.ct_last_ilk = ct_ilk + 0.
+        self.iterations = 0
 
-        # Iterate until convergence
-        for j in tqdm(range(max(I, 20)), disable=I <= 1 or not self.verbose,
-                      desc="Calculate flow interaction (All2AllIterative)", unit="Iteration"):
-            ct_last_ilk = ct_ilk + 0.
+        def get_new_WS_eff_ilk(WS_eff_ilk):
+            self.iterations = j + 1
             ct_ilk = self.windTurbines.ct(np.maximum(WS_eff_ilk, 0), **wt_kwargs)
 
             # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
             # this helps to converge
             # ct_ilk[ioff] = np.minimum(ct_ilk[ioff], ct_last_ilk[ioff])
-            ct_ilk = gradients.minimum(ct_ilk, ct_last_ilk, out=ct_ilk, where=ioff)
-            ioff |= (unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
+            ct_ilk = gradients.minimum(ct_ilk, self.ct_last_ilk, out=ct_ilk, where=self.ioff)
+            self.ioff |= (self.unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
+            self.ct_last_ilk = ct_ilk + 0.
 
             model_kwargs.update(dict(ct_ilk=ct_ilk, WS_eff_ilk=WS_eff_ilk))
             if self.inputModifierModels:
@@ -1025,6 +1021,7 @@ class All2AllIterative(EngineeringWindFarmModel):
                     dh_ijlk=dh_iilk,
                     z_ijlk=kwargs['h_ilk'][:, na] + dh_iilk))
 
+            modified_input_dict = {}
             for inputModidifierModel in self.inputModifierModels:
                 modified_input_dict = inputModidifierModel(**model_kwargs)
                 model_kwargs.update(modified_input_dict)
@@ -1095,49 +1092,63 @@ class All2AllIterative(EngineeringWindFarmModel):
                 add_turb_ijlk = self.turbulenceModel(**model_kwargs)
                 add_turb_ijlk *= i2i_zero
                 TI_eff_ilk = self.turbulenceModel.calc_effective_TI(TI_ilk, add_turb_ijlk)
-
-            # Check if converged
-            diff_ilk = cabs(WS_eff_ilk_last - WS_eff_ilk)
-            diff_lk = diff_ilk.mean(0)
-            max_diff = np.max(diff_ilk.max(0))
-
-            if max_diff_last and max_diff >= max_diff_last:
-                a = 0.5
             else:
-                a = np.minimum(a + .1, 1)
-            # print(j, a, wd[:3], max_diff, self.convergence_tolerance)
+                TI_eff_ilk = TI_ilk
+            return WS_eff_ilk, TI_eff_ilk, modified_input_dict
 
-            if (self.convergence_tolerance is None or
-                    (self.convergence_tolerance and max_diff < self.convergence_tolerance)):
-                break
-
-            WS_eff_ilk = (WS_eff_ilk * a) + (1 - a) * WS_eff_ilk_last
-            # i_, l_, k_ = list(zip(*np.where(diff_ilk == max_diff)))[0]
-            # wsi, wsl, wsk = WS_ilk.shape
-            # print("Iteration: %d, max diff_ilk: %.8f, WT: %d, WD: %d, WS: %f, WS_eff: %f" %
-            #       (j, max_diff, i_, wd[l_],
-            #        WS_ilk[min(i_, wsi - 1), min(l_, wsl - 1), min(k_, wsk - 1)],
-            #        WS_eff_ilk[i_, l_, k_]))
-            # print(j, diff_ilk.mean(0), WS_eff_ilk.squeeze())
-
-            # assume flow case to be unstable if mean difference of two iterations increases
-            if j > 1:
-                unstable_lk |= diff_lk_last < diff_lk
-
-            WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
-            diff_lk_last = diff_lk
-            max_diff_last = max_diff
-        else:
-            warnings.warn(f'All2AllIterative did not converge, max WS_eff difference from last iteration {max_diff}')
-
+        WS_eff_ilk, TI_eff_ilk, modified_input_dict = self.solver(get_new_WS_eff_ilk, WS_eff_ilk)
         # print("All2AllIterative converge after %d iterations" % (j + 1))
-        self.iterations = j + 1
-        self.WS_eff_ilk_last = getattr(WS_eff_ilk, '_value', WS_eff_ilk)
         self._reset_deficit()
 
-        if len(self.inputModifierModels):
-            kwargs.update({k: modified_input_dict[k] for k in modified_input_dict})
+        kwargs.update({k: modified_input_dict[k] for k in modified_input_dict})
         return WS_eff_ilk, np.broadcast_to(TI_eff_ilk, (I, L, K)), ct_ilk, kwargs
+
+
+def fixed_point_solver(f, WS_eff_ilk):
+    WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
+    I, L, K = WS_eff_ilk.shape
+    diff_lk = np.zeros((L, K))
+    diff_lk_last = None
+    max_diff_last = None
+    a = 1
+    # Iterate until convergence
+    for j in tqdm(range(max(I, 20)), disable=I <= 1 or not self.verbose,
+                  desc="Calculate flow interaction (All2AllIterative)", unit="Iteration"):
+        WS_eff_ilk, TI_eff_ilk, modified_input_dict = f(WS_eff_ilk)
+        # Check if converged
+        diff_ilk = cabs(WS_eff_ilk_last - WS_eff_ilk)
+        diff_lk = diff_ilk.mean(0)
+        max_diff = np.max(diff_ilk.max(0))
+
+        if max_diff_last and max_diff >= max_diff_last:
+            a = 0.5
+        else:
+            a = np.minimum(a + .1, 1)
+        # print(j, a, wd[:3], max_diff, self.convergence_tolerance)
+
+        if (self.convergence_tolerance is None or
+                (self.convergence_tolerance and max_diff < self.convergence_tolerance)):
+            break
+
+        WS_eff_ilk = (WS_eff_ilk * a) + (1 - a) * WS_eff_ilk_last
+        # i_, l_, k_ = list(zip(*np.where(diff_ilk == max_diff)))[0]
+        # wsi, wsl, wsk = WS_ilk.shape
+        # print("Iteration: %d, max diff_ilk: %.8f, WT: %d, WD: %d, WS: %f, WS_eff: %f" %
+        #       (j, max_diff, i_, wd[l_],
+        #        WS_ilk[min(i_, wsi - 1), min(l_, wsl - 1), min(k_, wsk - 1)],
+        #        WS_eff_ilk[i_, l_, k_]))
+        # print(j, diff_ilk.mean(0), WS_eff_ilk.squeeze())
+
+        # assume flow case to be unstable if mean difference of two iterations increases
+        if j > 1:
+            self.unstable_lk |= diff_lk_last < diff_lk
+
+        WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
+        diff_lk_last = diff_lk
+        max_diff_last = max_diff
+    else:
+        warnings.warn(f'All2AllIterative did not converge, max WS_eff difference from last iteration {max_diff}')
+    return WS_eff_ilk, TI_eff_ilk, modified_input_dict
 
 
 class All2All(All2AllIterative):
