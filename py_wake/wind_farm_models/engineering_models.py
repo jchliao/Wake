@@ -1,23 +1,39 @@
-from abc import abstractmethod
-from numpy import newaxis as na
-from py_wake import np
-from py_wake.superposition_models import SuperpositionModel, LinearSum, WeightedSum, CumulativeWakeSum, SquaredSum
-from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
-from py_wake.deflection_models.deflection_model import DeflectionModel
-from py_wake.utils.gradients import cabs, item_assign
-from py_wake.rotor_avg_models.rotor_avg_model import RotorAvgModel, NodeRotorAvgModel, WSPowerRotorAvg
-from py_wake.turbulence_models.turbulence_model import TurbulenceModel
-from py_wake.deficit_models.deficit_model import ConvectionDeficitModel, BlockageDeficitModel, WakeDeficitModel
-from tqdm import tqdm
-from py_wake.wind_turbines._wind_turbines import WindTurbines
-from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils import gradients
-import warnings
-from py_wake.input_modifier_models.input_modifier_model import InputModifierModel
-from py_wake.deficit_models.no_wake import NoWakeDeficit
-from py_wake.utils.parallelization import get_starmap_func
 import multiprocessing
+import warnings
+from abc import abstractmethod
+
+from numpy import newaxis as na
+from tqdm import tqdm
+
+from py_wake import np
+from py_wake.deficit_models.deficit_model import (
+    BlockageDeficitModel,
+    ConvectionDeficitModel,
+    WakeDeficitModel,
+)
+from py_wake.deficit_models.no_wake import NoWakeDeficit
+from py_wake.deflection_models.deflection_model import DeflectionModel
+from py_wake.input_modifier_models.input_modifier_model import InputModifierModel
+from py_wake.rotor_avg_models.rotor_avg_model import (
+    NodeRotorAvgModel,
+    RotorAvgModel,
+    WSPowerRotorAvg,
+)
+from py_wake.superposition_models import (
+    CumulativeWakeSum,
+    LinearSum,
+    SquaredSum,
+    SuperpositionModel,
+    WeightedSum,
+)
+from py_wake.turbulence_models.turbulence_model import TurbulenceModel
+from py_wake.utils import gradients
+from py_wake.utils.gradients import cabs, item_assign
+from py_wake.utils.model_utils import check_model, fix_shape
+from py_wake.utils.parallelization import get_starmap_func
 from py_wake.wind_farm_models.external_wind_farm_models import ExternalWindFarm
+from py_wake.wind_farm_models.wind_farm_model import WindFarmModel
+from py_wake.wind_turbines._wind_turbines import WindTurbines
 
 
 class EngineeringWindFarmModel(WindFarmModel):
@@ -882,7 +898,8 @@ class All2AllIterative(EngineeringWindFarmModel):
     def __init__(self, site, windTurbines, wake_deficitModel,
                  superpositionModel=LinearSum(),
                  blockage_deficitModel=None, deflectionModel=None, turbulenceModel=None,
-                 convergence_tolerance=1e-6, rotorAvgModel=None, inputModifierModels=[], externalWindFarms=[]):
+                 convergence_tolerance=1e-6, rotorAvgModel=None, inputModifierModels=[], externalWindFarms=[],
+                 solver=None):
         """Initialize flow model
 
         Parameters
@@ -915,6 +932,7 @@ class All2AllIterative(EngineeringWindFarmModel):
                                           blockage_deficitModel=blockage_deficitModel, deflectionModel=deflectionModel,
                                           turbulenceModel=turbulenceModel, inputModifierModels=inputModifierModels,
                                           externalWindFarms=externalWindFarms)
+        self.solver = solver
         self.convergence_tolerance = convergence_tolerance
 
     def _calc_wt_interaction(self, ws, wd, WD_ilk, WS_ilk, TI_ilk,
@@ -941,8 +959,10 @@ class All2AllIterative(EngineeringWindFarmModel):
             self.blockage_deficitModel = blockage_deficitModel
         elif np.all(WS_eff_ilk == 0):
             WS_eff_ilk = WS_ILK + 0.
+            TI_eff_ilk = TI_ilk
         else:
             WS_eff_ilk = np.zeros((I, L, K)) + WS_eff_ilk
+            TI_eff_ilk = TI_ilk
 
         WS_eff_ilk = WS_eff_ilk.astype(dtype)
 
@@ -995,16 +1015,16 @@ class All2AllIterative(EngineeringWindFarmModel):
         self.ct_last_ilk = ct_ilk + 0.
         self.iterations = 0
 
-        def get_new_WS_eff_ilk(WS_eff_ilk):
-            self.iterations = j + 1
+        def get_new_WS_eff_ilk(WS_eff_ilk, TI_eff_ilk):
+            self.iterations += 1
             ct_ilk = self.windTurbines.ct(np.maximum(WS_eff_ilk, 0), **wt_kwargs)
 
             # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
             # this helps to converge
             # ct_ilk[ioff] = np.minimum(ct_ilk[ioff], ct_last_ilk[ioff])
-            ct_ilk = gradients.minimum(ct_ilk, self.ct_last_ilk, out=ct_ilk, where=self.ioff)
-            self.ioff |= (self.unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
-            self.ct_last_ilk = ct_ilk + 0.
+            # ct_ilk = gradients.minimum(ct_ilk, self.ct_last_ilk, out=ct_ilk, where=self.ioff)
+            # self.ioff |= (self.unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
+            # self.ct_last_ilk = ct_ilk + 0.
 
             model_kwargs.update(dict(ct_ilk=ct_ilk, WS_eff_ilk=WS_eff_ilk))
             if self.inputModifierModels:
@@ -1092,63 +1112,95 @@ class All2AllIterative(EngineeringWindFarmModel):
                 add_turb_ijlk = self.turbulenceModel(**model_kwargs)
                 add_turb_ijlk *= i2i_zero
                 TI_eff_ilk = self.turbulenceModel.calc_effective_TI(TI_ilk, add_turb_ijlk)
-            else:
-                TI_eff_ilk = TI_ilk
-            return WS_eff_ilk, TI_eff_ilk, modified_input_dict
 
-        WS_eff_ilk, TI_eff_ilk, modified_input_dict = self.solver(get_new_WS_eff_ilk, WS_eff_ilk)
+            return WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict
+
+        solver = self.solver or FixedPointSolver(max(20, I), self.convergence_tolerance, verbose=self.verbose)
+
+        WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict = solver(get_new_WS_eff_ilk, WS_eff_ilk, TI_eff_ilk)
         # print("All2AllIterative converge after %d iterations" % (j + 1))
-        self._reset_deficit()
 
+        self._reset_deficit()
+        print(self.iterations)
         kwargs.update({k: modified_input_dict[k] for k in modified_input_dict})
         return WS_eff_ilk, np.broadcast_to(TI_eff_ilk, (I, L, K)), ct_ilk, kwargs
 
 
-def fixed_point_solver(f, WS_eff_ilk):
-    WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
-    I, L, K = WS_eff_ilk.shape
-    diff_lk = np.zeros((L, K))
-    diff_lk_last = None
-    max_diff_last = None
-    a = 1
-    # Iterate until convergence
-    for j in tqdm(range(max(I, 20)), disable=I <= 1 or not self.verbose,
-                  desc="Calculate flow interaction (All2AllIterative)", unit="Iteration"):
-        WS_eff_ilk, TI_eff_ilk, modified_input_dict = f(WS_eff_ilk)
-        # Check if converged
-        diff_ilk = cabs(WS_eff_ilk_last - WS_eff_ilk)
-        diff_lk = diff_ilk.mean(0)
-        max_diff = np.max(diff_ilk.max(0))
+class OptimizeSolver():
+    def __init__(self, optimizer):
+        self.optimizer = optimizer
 
-        if max_diff_last and max_diff >= max_diff_last:
-            a = 0.5
+    def __call__(self, get_new_WS_eff, WS_eff_ilk, TI_eff_ilk):
+        self.TI_eff_ilk = TI_eff_ilk
+
+        def wrap(WS_eff_ilk):
+            self.WS_eff_ilk, self.TI_eff_ilk, self.ct_ilk, self.modified_input_dict = get_new_WS_eff(
+                WS_eff_ilk, self.TI_eff_ilk)
+            return self.WS_eff_ilk - WS_eff_ilk
+        self.optimizer(wrap, WS_eff_ilk)
+        return self.WS_eff_ilk, self.TI_eff_ilk, self.ct_ilk, self.modified_input_dict
+
+
+class FullStep():
+    def reset(self):
+        pass
+
+    def __call__(self, x, x_last):
+        return x
+
+
+class AdaptiveStep(FullStep):
+    def reset(self):
+        self.diff = []
+        self.a = 1
+
+    def __call__(self, x, x_last):
+        err = (x - x_last)
+        self.diff.append([err.max(), err.min()][np.abs(err.min()) > np.abs(err.max())])
+
+        if np.sign(self.diff[-2:]).sum() == 0:  # diff sign due to overshoot
+            self.a = np.maximum(self.a - .05, .5)
         else:
-            a = np.minimum(a + .1, 1)
-        # print(j, a, wd[:3], max_diff, self.convergence_tolerance)
+            self.a = 1
 
-        if (self.convergence_tolerance is None or
-                (self.convergence_tolerance and max_diff < self.convergence_tolerance)):
-            break
+        return (x - x_last) * self.a + x_last  # * self.a + (1 - self.a) * x_last
 
-        WS_eff_ilk = (WS_eff_ilk * a) + (1 - a) * WS_eff_ilk_last
-        # i_, l_, k_ = list(zip(*np.where(diff_ilk == max_diff)))[0]
-        # wsi, wsl, wsk = WS_ilk.shape
-        # print("Iteration: %d, max diff_ilk: %.8f, WT: %d, WD: %d, WS: %f, WS_eff: %f" %
-        #       (j, max_diff, i_, wd[l_],
-        #        WS_ilk[min(i_, wsi - 1), min(l_, wsl - 1), min(k_, wsk - 1)],
-        #        WS_eff_ilk[i_, l_, k_]))
-        # print(j, diff_ilk.mean(0), WS_eff_ilk.squeeze())
 
-        # assume flow case to be unstable if mean difference of two iterations increases
-        if j > 1:
-            self.unstable_lk |= diff_lk_last < diff_lk
+class FixedPointSolver():
+    def __init__(self, max_iter, tolerance, step_func=FullStep(), verbose=True):
+        self.max_iter = max_iter
+        self.tolerance = tolerance
+        self.step_func = step_func
+        self.verbose = verbose
 
+    def __call__(self, get_new_WS_eff, WS_eff_ilk, TI_eff_ilk):
         WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
-        diff_lk_last = diff_lk
-        max_diff_last = max_diff
-    else:
-        warnings.warn(f'All2AllIterative did not converge, max WS_eff difference from last iteration {max_diff}')
-    return WS_eff_ilk, TI_eff_ilk, modified_input_dict
+        self.step_func.reset()
+        # Iterate until convergence
+        for j in tqdm(range(self.max_iter), disable=not self.verbose,
+                      desc="Calculate flow interaction (All2AllIterative)", unit="Iteration"):
+            WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict = get_new_WS_eff(WS_eff_ilk, TI_eff_ilk)
+
+            # Check if converged
+            diff_ilk = cabs(WS_eff_ilk_last - WS_eff_ilk)
+            max_diff = np.max(diff_ilk.max(0))
+            if self.tolerance is None or max_diff < self.tolerance:
+                break
+
+            WS_eff_ilk = self.step_func(WS_eff_ilk, WS_eff_ilk_last)
+            # i_, l_, k_ = list(zip(*np.where(diff_ilk == max_diff)))[0]
+            # wsi, wsl, wsk = WS_ilk.shape
+            # print("Iteration: %d, max diff_ilk: %.8f, WT: %d, WD: %d, WS: %f, WS_eff: %f" %
+            #       (j, max_diff, i_, wd[l_],
+            #        WS_ilk[min(i_, wsi - 1), min(l_, wsl - 1), min(k_, wsk - 1)],
+            #        WS_eff_ilk[i_, l_, k_]))
+            # print(j, diff_ilk.mean(0), WS_eff_ilk.squeeze())
+            WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
+
+        else:
+            warnings.warn(f'All2AllIterative did not converge, max WS_eff difference from last iteration {max_diff}')
+
+        return WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict
 
 
 class All2All(All2AllIterative):
@@ -1167,12 +1219,13 @@ class All2All(All2AllIterative):
 
 def main():
     if __name__ == '__main__':
-        from py_wake.examples.data.iea37 import IEA37Site, IEA37_WindTurbines
-        from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit
-        from py_wake.deficit_models.gaussian import ZongGaussianDeficit
-        from py_wake.turbulence_models.stf import STF2017TurbulenceModel
-        from py_wake.flow_map import XYGrid
         import matplotlib.pyplot as plt
+
+        from py_wake.deficit_models.gaussian import ZongGaussianDeficit
+        from py_wake.deficit_models.selfsimilarity import SelfSimilarityDeficit
+        from py_wake.examples.data.iea37 import IEA37_WindTurbines, IEA37Site
+        from py_wake.flow_map import XYGrid
+        from py_wake.turbulence_models.stf import STF2017TurbulenceModel
 
         site = IEA37Site(16)
         x, y = site.initial_position.T
