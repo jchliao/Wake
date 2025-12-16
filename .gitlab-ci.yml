@@ -33,7 +33,7 @@ test_PyWake_MPI:  # name the job what we like
   - pip install mpi4py openmpi
   - python -V
   - pip list
-  - PYWAKE_MPI=1 mpirun --allow-run-as-root -np 2 python pywake/py_wake/tests/test_utils/test_mpi.py
+  - PYWAKE_MPI=1 mpirun --allow-run-as-root -np 2 python py_wake/tests/test_utils/test_mpi.py
   tags:  # only runners with this tag can do the job [3]
   - ci-ubuntu
   rules:
