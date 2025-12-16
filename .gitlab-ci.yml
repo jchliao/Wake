@@ -30,6 +30,7 @@ test_PyWake_MPI:  # name the job what we like
   script:
   - pip install --upgrade pip
   - pip install -e . --timeout 100 --resume-retries 3
+  - pip install mpi4py openmpi
   - python -V
   - pip list
   - PYWAKE_MPI=1 mpirun -np 2 python pywake/py_wake/tests/test_utils/test_mpi.py
