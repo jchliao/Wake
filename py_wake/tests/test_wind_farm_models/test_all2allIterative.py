@@ -15,11 +15,11 @@ from py_wake.flow_map import XYGrid
 from py_wake.rotor_avg_models.rotor_avg_model import CGIRotorAvg
 from py_wake.site.xrsite import XRSite
 from py_wake.superposition_models import LinearSum
-from py_wake.wind_farm_models.engineering_models import All2AllIterative
+from py_wake.wind_farm_models import All2AllIterative
 from py_wake.wind_turbines._wind_turbines import WindTurbines
 import xarray as xr
-from py_wake.examples.data.iea34_130rwt._iea34_130rwt import IEA34_130_1WT_Surrogate
-from py_wake.turbulence_models.stf import STF2017TurbulenceModel
+from py_wake.wind_farm_models.all2alliterative import FixedPointSolver, FixedStep, AdaptiveStep, ScipyOptimizeSolver
+from scipy.optimize._nonlin import anderson
 
 
 class FugaDeficitCount(FugaDeficit):
@@ -82,21 +82,34 @@ def get_convergence_wfm(x, speedup, wake_deficitModel=NoWakeDeficit()):
                             convergence_tolerance=1e-6)
 
 
-def test_convergence_hornsrev():
+@pytest.mark.parametrize('solver,it', [(None, 13),
+                                       (FixedPointSolver(step_func=FixedStep()), 13),
+                                       (FixedPointSolver(step_func=AdaptiveStep()), 11),
+                                       (ScipyOptimizeSolver(optimizer=anderson, M=5, alpha=1), 10)
+                                       ])
+def test_convergence_hornsrev(solver, it):
     site = Hornsrev1Site()
     wfm = All2AllIterative(site, windTurbines=V80(),
                            wake_deficitModel=NOJDeficit(),
-                           blockage_deficitModel=RathmannCounter())
+                           blockage_deficitModel=RathmannCounter(),
+                           solver=solver)
     x, y = site.initial_position.T
     sim_res = wfm(x, y, wd=90)
-    assert wfm.blockage_deficitModel.counter == 13
+    assert wfm.blockage_deficitModel.counter == it
+    wfm.solver.plot()
 
     if 0:
+
+        plt.figure()
         sim_res.flow_map().plot_wake_map()
         plt.show()
 
 
-def test_not_converge():
+@pytest.mark.parametrize('solver', [FixedPointSolver(step_func=FixedStep()),
+                                    FixedPointSolver(step_func=AdaptiveStep()),
+                                    ScipyOptimizeSolver(optimizer=anderson, M=5, alpha=1)
+                                    ])
+def test_not_converge(solver):
     class RandomRathmann(Rathmann):
 
         def calc_deficit(self, WS_ilk, D_src_il, dw_ijlk, cw_ijlk, ct_ilk, **_):
@@ -105,7 +118,8 @@ def test_not_converge():
     site = Hornsrev1Site()
     wfm = All2AllIterative(site, windTurbines=V80(),
                            wake_deficitModel=NOJDeficit(),
-                           blockage_deficitModel=RandomRathmann())
+                           blockage_deficitModel=RandomRathmann(),
+                           solver=solver)
     with pytest.warns(match='All2AllIterative did not converge, max WS_eff difference from last iteration '):
         wfm(wt16_x, wt16_y)
 
