@@ -14,7 +14,7 @@ from py_wake.utils import weibull, xarray_utils  # register ilk function @Unused
 from py_wake.utils.functions import arg2ilk
 from py_wake.utils.gradients import autograd
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.parallelization import get_pool_map, get_pool_starmap
+from py_wake.utils.parallelization import get_pool_map, get_mpi_map_func
 from py_wake.wind_turbines import WindTurbines
 
 try:
@@ -293,14 +293,13 @@ class WindFarmModel(ABC):
     def _multiprocessing_chunks(
         self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs
     ):
-        if MPI is not None and os.environ.get("PYWAKE_MPI", "0") == "1":
+        is_mpi_run = False
+        if MPI is not None:
             comm = MPI.COMM_WORLD
             rank = comm.Get_rank()
             size = comm.Get_size()
-            n_cpu = size
-        else:
-            size = 0
-            n_cpu = n_cpu or multiprocessing.cpu_count()
+            is_mpi_run = size > 1
+        n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
 
         wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
         ws_chunks = int(np.minimum(ws_chunks or 1, len(ws)))
@@ -347,23 +346,8 @@ class WindFarmModel(ABC):
                     'time': get_subtask_arg('time', time, wd_slice, ws_slice),
                     **{k: get_subtask_arg(k, v, wd_slice, ws_slice) for k, v in kwargs.items()}} for wd_slice, ws_slice in slice_lst]
 
-        if MPI and size > 1:
-
-            def mpi_map_func(f, iter_args):
-                iter_args = list(iter_args)
-                # Distribute work across MPI ranks
-                local_args = [iter_args[i] for i in range(rank, len(iter_args), size)]
-                local_results = [f(arg) for arg in local_args]
-                # Gather results from all ranks
-                all_results = comm.allgather(local_results)
-                # Reconstruct results in original order
-                results = [None] * len(iter_args)
-                for r, res_list in enumerate(all_results):
-                    for idx, res in enumerate(res_list):
-                        results[r + idx * size] = res
-                return results
-
-            map_func = mpi_map_func
+        if is_mpi_run:
+            map_func = get_mpi_map_func(comm, n_cpu, rank)
         elif n_cpu > 1:
             map_func = get_pool_map(n_cpu)
         else:

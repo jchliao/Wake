@@ -29,7 +29,7 @@ if MPI:
         if rank == 0:
             start = time.time()
         # TODO: should have better way of enabling MPI
-        # now need to set n_cpu > 1 to enable MPI parallelization
+        # now need to set n_cpu > 1 or None to enable MPI parallelization
         aep = wf_model(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4).aep()
         jac_full = (
             wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4) * 1e6

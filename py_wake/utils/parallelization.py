@@ -77,3 +77,21 @@ def get_starmap_func(n_cpu, verbose, desc='', unit='it', leave=True):
 
 
 atexit.register(close_pools)
+
+
+def get_mpi_map_func(comm, n_cpu, rank):
+    def mpi_map_func(f, iter_args):
+        iter_args = list(iter_args)
+        # Distribute work across MPI ranks
+        local_args = [iter_args[i] for i in range(rank, len(iter_args), n_cpu)]
+        local_results = [f(arg) for arg in local_args]
+        # Gather results from all ranks
+        all_results = comm.allgather(local_results)
+        # Reconstruct results in original order
+        results = [None] * len(iter_args)
+        for r, res_list in enumerate(all_results):
+            for idx, res in enumerate(res_list):
+                results[r + idx * n_cpu] = res
+        return results
+
+    return mpi_map_func
