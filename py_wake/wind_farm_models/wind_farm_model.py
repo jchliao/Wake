@@ -1,6 +1,4 @@
-import multiprocessing
 from abc import ABC, abstractmethod
-import os
 
 import xarray as xr
 from numpy import atleast_1d
@@ -14,13 +12,8 @@ from py_wake.utils import weibull, xarray_utils  # register ilk function @Unused
 from py_wake.utils.functions import arg2ilk
 from py_wake.utils.gradients import autograd
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.parallelization import get_pool_map, get_mpi_map_func
+from py_wake.utils.parallelization import get_mpi_or_mp_and_ncpu, get_pool_map, get_mpi_map_func
 from py_wake.wind_turbines import WindTurbines
-
-try:
-    from mpi4py import MPI
-except ImportError:
-    MPI = None
 
 
 class WindFarmModel(ABC):
@@ -293,13 +286,7 @@ class WindFarmModel(ABC):
     def _multiprocessing_chunks(
         self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs
     ):
-        is_mpi_run = False
-        if MPI is not None:
-            comm = MPI.COMM_WORLD
-            rank = comm.Get_rank()
-            size = comm.Get_size()
-            is_mpi_run = size > 1
-        n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
+        is_mpi_run, n_cpu = get_mpi_or_mp_and_ncpu(n_cpu)
 
         wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
         ws_chunks = int(np.minimum(ws_chunks or 1, len(ws)))
@@ -346,8 +333,8 @@ class WindFarmModel(ABC):
                     'time': get_subtask_arg('time', time, wd_slice, ws_slice),
                     **{k: get_subtask_arg(k, v, wd_slice, ws_slice) for k, v in kwargs.items()}} for wd_slice, ws_slice in slice_lst]
 
-        if is_mpi_run:
-            map_func = get_mpi_map_func(comm, n_cpu, rank)
+        if is_mpi_run:  # pragma: no cover
+            map_func = get_mpi_map_func(n_cpu)
         elif n_cpu > 1:
             map_func = get_pool_map(n_cpu)
         else:

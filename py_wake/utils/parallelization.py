@@ -4,6 +4,11 @@ import platform
 import gc
 from itertools import starmap
 
+try:
+    from mpi4py import MPI
+except ImportError:
+    MPI = None
+
 pool_dict = {}
 
 
@@ -79,12 +84,30 @@ def get_starmap_func(n_cpu, verbose, desc='', unit='it', leave=True):
 atexit.register(close_pools)
 
 
-def get_mpi_map_func(comm, n_cpu, rank):
+def get_mpi_or_mp_and_ncpu(n_cpu):  # pragma: no cover
+    is_mpi_run = False
+    if MPI is not None:
+        comm = MPI.COMM_WORLD
+        size = comm.Get_size()
+        is_mpi_run = size > 1
+    n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
+    return is_mpi_run, n_cpu
+
+
+def get_mpi_map_func(n_cpu, starmap=False):  # pragma: no cover
+    assert MPI is not None, "mpi4py is not installed"
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+
     def mpi_map_func(f, iter_args):
         iter_args = list(iter_args)
         # Distribute work across MPI ranks
         local_args = [iter_args[i] for i in range(rank, len(iter_args), n_cpu)]
-        local_results = [f(arg) for arg in local_args]
+        local_results = (
+            [f(arg) for arg in local_args]
+            if not starmap
+            else [f(*arg) for arg in local_args]
+        )
         # Gather results from all ranks
         all_results = comm.allgather(local_results)
         # Reconstruct results in original order

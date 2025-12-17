@@ -15,8 +15,7 @@ from py_wake.utils import gradients
 import warnings
 from py_wake.input_modifier_models.input_modifier_model import InputModifierModel
 from py_wake.deficit_models.no_wake import NoWakeDeficit
-from py_wake.utils.parallelization import get_starmap_func
-import multiprocessing
+from py_wake.utils.parallelization import get_mpi_map_func, get_mpi_or_mp_and_ncpu, get_starmap_func
 from py_wake.wind_farm_models.external_wind_farm_models import ExternalWindFarm
 
 
@@ -422,7 +421,7 @@ class EngineeringWindFarmModel(WindFarmModel):
         if I == 0:
             return (lw_j, np.broadcast_to(lw_j.WS_ilk, (len(x_jl), L, K)).astype(float),
                     np.broadcast_to(lw_j.TI_ilk, (len(x_jl), L, K)).astype(float))
-        n_cpu = n_cpu or multiprocessing.cpu_count()
+        is_mpi_run, n_cpu = get_mpi_or_mp_and_ncpu(n_cpu)
         # *6=dx_ijlk, dy_ijlk, dz_ijlk, dh_ijlk, deficit, blockage
         size_GB = I * J * L * K * np.array([]).itemsize * 6 * n_cpu / 1024**3
         min_wd_chunks = np.minimum(n_cpu, L)
@@ -431,8 +430,11 @@ class EngineeringWindFarmModel(WindFarmModel):
         j_chunks = int(np.clip(np.ceil(size_GB / wd_chunks / memory_GB), min_j_chunks, J))
 
         verbose = verbose or self.verbose
-        map_func = get_starmap_func(n_cpu=n_cpu, verbose=wd_chunks + j_chunks > 2 and verbose, desc='Calculate flow map',
-                                    unit='wd', leave=0)
+        if is_mpi_run:
+            map_func = get_mpi_map_func(n_cpu, starmap=True)
+        else:
+            map_func = get_starmap_func(n_cpu=n_cpu, verbose=wd_chunks + j_chunks > 2 and verbose,
+                                        desc='Calculate flow map', unit='wd', leave=0)
         wt_x_ilk, wt_y_ilk, wt_h_ilk = [sim_res_data[k].ilk() for k in ['x', 'y', 'h']]
 
         def get_jl_args(j, l):
