@@ -66,8 +66,8 @@ if MPI:
         if rank == 0:
             elapsed = time.time() - start
             print(f"WFM flow_map runtime: {elapsed:.4f} seconds")
-        flow_map_serial = sim_res.flow_map(grid=grid, n_cpu=1)
-        if rank == 0:
+
+            flow_map_serial = sim_res.flow_map(grid=grid, n_cpu=1)
             np.testing.assert_allclose(
                 flow_map_mpi.WS_eff.values, flow_map_serial.WS_eff.values, **TOLS
             )

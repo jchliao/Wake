@@ -430,7 +430,7 @@ class EngineeringWindFarmModel(WindFarmModel):
         j_chunks = int(np.clip(np.ceil(size_GB / wd_chunks / memory_GB), min_j_chunks, J))
 
         verbose = verbose or self.verbose
-        if is_mpi_run:
+        if is_mpi_run:  # pragma: no cover
             map_func = get_mpi_map_func(n_cpu, starmap=True)
         else:
             map_func = get_starmap_func(n_cpu=n_cpu, verbose=wd_chunks + j_chunks > 2 and verbose,
