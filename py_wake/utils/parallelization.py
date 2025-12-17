@@ -89,7 +89,7 @@ def get_mpi_or_mp_and_ncpu(n_cpu):  # pragma: no cover
     if MPI is not None:
         comm = MPI.COMM_WORLD
         size = comm.Get_size()
-        is_mpi_run = size > 1
+        is_mpi_run = size > 1 and n_cpu != 1
     n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
     return is_mpi_run, n_cpu
 
