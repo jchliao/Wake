@@ -33,7 +33,7 @@ if MPI:
         aep = wf_model(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4).aep()
         jac_full = (
             wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=4) * 1e6
-        )
+        )  # fmt: skip
         if rank == 0:
             elapsed = time.time() - start
             print(f"Runtime: {elapsed:.4f} seconds")
@@ -42,7 +42,7 @@ if MPI:
         aep_reff = wf_model(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=1).aep()
         jac_reff = (
             wf_model.aep_gradients(x=x, y=y, ws=wss, wd=wds, time=use_time, n_cpu=1) * 1e6
-        )
+        )  # fmt: skip
         if rank == 0:
             np.testing.assert_allclose(
                 aep.sum().values, aep_reff.sum().values, rtol=1e-4, atol=1e-4
