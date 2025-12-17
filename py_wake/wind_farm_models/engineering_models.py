@@ -893,11 +893,8 @@ class PropagateDownwind(PropagateUpDownIterative):
         return self._propagate_deficit(wd, dw_order_indices_ld, WS_ilk, **kwargs)
 
 
-try:
-    # import for backward compability
-    from py_wake.wind_farm_models.all2alliterative import All2AllIterative, All2All
-except BaseException:
-    pass
+# import here for backward compatibility
+from py_wake.wind_farm_models.all2alliterative import All2AllIterative, All2All  # noqa
 
 
 def main():
