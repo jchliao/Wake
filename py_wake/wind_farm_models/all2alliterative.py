@@ -1,12 +1,16 @@
-from py_wake.wind_farm_models.engineering_models import EngineeringWindFarmModel, PropagateUpDownIterative
-from py_wake.superposition_models import LinearSum, WeightedSum, CumulativeWakeSum
+import warnings
 
 from numpy import newaxis as na
-from py_wake.utils import gradients
-from py_wake.utils.gradients import item_assign, cabs
-import warnings
 from tqdm import tqdm
+
 from py_wake import np
+from py_wake.superposition_models import CumulativeWakeSum, LinearSum, WeightedSum
+from py_wake.utils import gradients
+from py_wake.utils.gradients import cabs, item_assign
+from py_wake.wind_farm_models.engineering_models import (
+    EngineeringWindFarmModel,
+    PropagateUpDownIterative,
+)
 
 
 class All2AllIterative(EngineeringWindFarmModel):
@@ -138,10 +142,20 @@ class All2AllIterative(EngineeringWindFarmModel):
         i2i_zero = ~np.eye(I).astype(bool)[:, :, na, na]
         self.ct_last_ilk = ct_ilk + 0.
         self.iterations = 0
+        self.ct_ilk_lst = []
+        self.unstable = np.zeros((I, L, K)).astype(bool)
 
         def get_new_WS_eff_ilk(WS_eff_ilk, TI_eff_ilk):
             self.iterations += 1
             ct_ilk = self.windTurbines.ct(np.maximum(WS_eff_ilk, 0), **wt_kwargs)
+            if len(self.ct_ilk_lst) > 1:
+                ct_change = np.diff(self.ct_ilk_lst[-4:] + [ct_ilk], axis=0)
+                # consider unstable if if ct change > 0.5 and ct has same values as 1-3 iterations ago
+                self.unstable |= (cabs(np.cumsum(ct_change[::-1], 0)).min(0) < 1e-3) & (cabs(ct_change[-1]) > .5)
+                # set ct to minimum of last 4 iterations
+                ct_ilk = np.where(self.unstable, np.min(self.ct_ilk_lst[-3:] + [ct_ilk], 0), ct_ilk)
+
+            self.ct_ilk_lst.append(ct_ilk)
 
             # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
             # this helps to converge
@@ -149,7 +163,6 @@ class All2AllIterative(EngineeringWindFarmModel):
             # ct_ilk = gradients.minimum(ct_ilk, self.ct_last_ilk, out=ct_ilk, where=self.ioff)
             # self.ioff |= (self.unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
             # self.ct_last_ilk = ct_ilk + 0.
-
             model_kwargs.update(dict(ct_ilk=ct_ilk, WS_eff_ilk=WS_eff_ilk))
             if self.inputModifierModels:
                 # x_ilk, y_ilk and h_ilk is may be updated by an inputModifierModel and
@@ -296,31 +309,35 @@ class FixedStep():
 
 
 class AdaptiveStep(FixedStep):
-    def reset(self, a_min=0.5, a_max=1, a_decr=0.05, a_incr=1):
-        self.diff = []
-        self.a = 1
+    def __init__(self, a_min=0.7, a_max=1, a_decr=.3, a_incr=.3):
         self.a_min = a_min
         self.a_max = a_max
         self.a_decr = a_decr
         self.a_incr = a_incr
 
+    def reset(self):
+        self.a = 1
+        self.a_lst = []
+        self.diff = []
+
     def __call__(self, x, x_last):
         err = (x - x_last)
         self.diff.append([err.max(), err.min()][int(np.abs(err.min()) > np.abs(err.max()))])
-
         if np.sign(self.diff[-2:]).sum() == 0:  # diff sign due to overshoot
             self.a = np.maximum(self.a - self.a_decr, self.a_min)
         else:
             self.a = np.minimum(self.a + self.a_incr, self.a_max)
 
-        return (x - x_last) * self.a + x_last  # * self.a + (1 - self.a) * x_last
+        self.a_lst.append(self.a)
+        return (x - x_last) * self.a + x_last
 
 
 class FixedPointSolver(All2AllIterativeSolver):
-    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=True):
+    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=True, debug=False):
         self.tolerance = tolerance
         self.step_func = step_func
         self.verbose = verbose
+        self.debug = debug
 
     def __call__(self, get_new_WS_eff, WS_eff_ilk, TI_eff_ilk, max_iter):
         self.diff = []
@@ -335,19 +352,16 @@ class FixedPointSolver(All2AllIterativeSolver):
             err = WS_eff_ilk - WS_eff_ilk_last
             self.diff.append([err.max(), err.min()][int(cabs(err.min()) > cabs(err.max()))])
 
+            if self.debug:
+                i, l, k = list(zip(*np.where(np.abs(err) == np.abs(err).max())))[0]
+                print(
+                    f"Iteration: {j + 1}, max diff_ilk: {self.diff[-1]:.6f}, ilk: ({i},{l},{k}), WS_eff: {WS_eff_ilk[i, l, k]}")
+
             max_diff = cabs(self.diff[-1])
-            self.diff.append(max_diff)
             if self.tolerance is None or max_diff < self.tolerance:
                 break
 
             WS_eff_ilk = self.step_func(WS_eff_ilk, WS_eff_ilk_last)
-            # i_, l_, k_ = list(zip(*np.where(diff_ilk == max_diff)))[0]
-            # wsi, wsl, wsk = WS_ilk.shape
-            # print("Iteration: %d, max diff_ilk: %.8f, WT: %d, WD: %d, WS: %f, WS_eff: %f" %
-            #       (j, max_diff, i_, wd[l_],
-            #        WS_ilk[min(i_, wsi - 1), min(l_, wsl - 1), min(k_, wsk - 1)],
-            #        WS_eff_ilk[i_, l_, k_]))
-            # print(j, diff_ilk.mean(0), WS_eff_ilk.squeeze())
             WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
 
         else:
@@ -355,6 +369,11 @@ class FixedPointSolver(All2AllIterativeSolver):
                 f'All2AllIterative did not converge, max WS_eff difference from last iteration {self.diff[-1]}')
 
         return WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict
+
+    def plot(self):
+        All2AllIterativeSolver.plot(self)
+        import matplotlib.pyplot as plt
+        plt.plot(getattr(self.step_func, 'a_lst', []), '.-')
 
 
 class All2All(All2AllIterative):
