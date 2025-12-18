@@ -68,7 +68,7 @@ def check_gradients(wfm, name, wt_x=[-1300, -650, 0], wt_y=[0, 0, 0], wt_h=[110,
             return fd(*args, **kwargs, step=fd_step)
         output_func, output_label = output
         output_func = output_func(wfm)
-
+        autograd(output_func, True, 0)(xp, wt_y, **kwargs)
         dOutputdx_lst = [grad(output_func, True, 0)(xp, wt_y, **kwargs)[2] for grad in [fdstep, cs, autograd]]
         npt.assert_almost_equal(dOutputdx_lst[0], dOutputdx_lst[1], fd_decimal)
         npt.assert_almost_equal(dOutputdx_lst[1], dOutputdx_lst[2], ad_decimal)

@@ -149,11 +149,11 @@ class All2AllIterative(EngineeringWindFarmModel):
             self.iterations += 1
             ct_ilk = self.windTurbines.ct(np.maximum(WS_eff_ilk, 0), **wt_kwargs)
             if len(self.ct_ilk_lst) > 1:
-                ct_change = np.diff(self.ct_ilk_lst[-4:] + [ct_ilk], axis=0)
+                ct_change = np.diff(np.array(self.ct_ilk_lst[-4:] + [ct_ilk]), axis=0)
                 # consider unstable if if ct change > 0.5 and ct has same values as 1-3 iterations ago
                 self.unstable |= (cabs(np.cumsum(ct_change[::-1], 0)).min(0) < 1e-3) & (cabs(ct_change[-1]) > .5)
                 # set ct to minimum of last 4 iterations
-                ct_ilk = np.where(self.unstable, np.min(self.ct_ilk_lst[-3:] + [ct_ilk], 0), ct_ilk)
+                ct_ilk = np.where(self.unstable, np.min(np.array(self.ct_ilk_lst[-3:] + [ct_ilk]), 0), ct_ilk)
 
             self.ct_ilk_lst.append(ct_ilk)
 
