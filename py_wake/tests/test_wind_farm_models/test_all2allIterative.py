@@ -1,5 +1,3 @@
-import warnings
-
 import matplotlib.pyplot as plt
 import pytest
 import xarray as xr
@@ -9,7 +7,7 @@ from py_wake import np
 from py_wake.deficit_models.fuga import FugaDeficit
 from py_wake.deficit_models.gaussian import TurboGaussianDeficit
 from py_wake.deficit_models.no_wake import NoWakeDeficit
-from py_wake.deficit_models.noj import NOJDeficit, NOJLocalDeficit
+from py_wake.deficit_models.noj import NOJDeficit
 from py_wake.deficit_models.rathmann import Rathmann
 from py_wake.deficit_models.selfsimilarity import (
     SelfSimilarityDeficit,
@@ -21,7 +19,6 @@ from py_wake.examples.data.dtu10mw._dtu10mw import DTU10MW
 from py_wake.examples.data.hornsrev1 import V80, Hornsrev1Site, wt16_x, wt16_y
 from py_wake.examples.data.iea37._iea37 import IEA37_WindTurbines, IEA37Site
 from py_wake.flow_map import XYGrid
-from py_wake.rotor_avg_models.gaussian_overlap_model import GaussianOverlapAvgModel
 from py_wake.rotor_avg_models.rotor_avg_model import CGIRotorAvg
 from py_wake.site.xrsite import XRSite
 from py_wake.superposition_models import LinearSum
@@ -140,7 +137,7 @@ def test_not_converge(solver):
 
 def test_convergence():
     site = Hornsrev1Site()
-    solver = FixedPointSolver(step_func=AdaptiveStep(), verbose=0, debug=True)
+    solver = FixedPointSolver(step_func=FixedStep(), verbose=0, debug=True)
 
     wake_deficitModel = TurboGaussianDeficit()
     turbulenceModel = CrespoHernandez()

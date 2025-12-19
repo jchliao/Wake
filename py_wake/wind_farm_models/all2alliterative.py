@@ -155,7 +155,9 @@ class All2AllIterative(EngineeringWindFarmModel):
                 # for unstable turbines, ct can only go down (typically shut-down)
                 ct_ilk = np.where(self.unstable, np.minimum(self.ct_ilk_lst[-1], ct_ilk), ct_ilk)
             self.ct_ilk_lst.append(ct_ilk)
+
             # def p(v): np.round(np.array(v).squeeze(),3)
+            #
             # for i, ct in enumerate(np.array(self.ct_ilk_lst).squeeze().T):
             #     import matplotlib.pyplot as plt
             #     plt.plot(ct, '-', marker=['.', 'x'][int(self.unstable.squeeze()[i])], label=i)
