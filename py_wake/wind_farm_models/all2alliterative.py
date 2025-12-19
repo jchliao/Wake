@@ -102,18 +102,6 @@ class All2AllIterative(EngineeringWindFarmModel):
         wt_kwargs = self.get_wt_kwargs(TI_eff_ilk, kwargs)
         ct_ilk = self.windTurbines.ct(ws=WS_eff_ilk, **wt_kwargs)
 
-        if hasattr(self.windTurbines.powerCtFunction, 'ct_idle') and \
-                self.windTurbines.powerCtFunction.ct_idle is not None:
-            ct_ilk_idle = np.ones_like(WS_ILK) * self.windTurbines.powerCtFunction.ct_idle
-        else:
-
-            def get_ct(ws):
-                return self.windTurbines.ct(ws=ws * np.ones_like(WS_ILK), **wt_kwargs)
-
-            ct_ilk_idle = np.min([get_ct(ws) for ws in np.arange(0, 26)], 0)
-
-        self.unstable_lk = np.zeros((L, K), dtype=bool)
-        self.ioff = np.broadcast_to(ct_ilk, (I, L, K)) < -1  # index of off/idling turbines
         model_kwargs = {'WS_ilk': WS_ilk,
                         'WS_eff_ilk': WS_eff_ilk,
                         'WS_jlk': WS_ilk,
@@ -140,7 +128,6 @@ class All2AllIterative(EngineeringWindFarmModel):
         cw_iilk = np.sqrt(hcw_iilk**2 + dh_iilk**2)
 
         i2i_zero = ~np.eye(I).astype(bool)[:, :, na, na]
-        self.ct_last_ilk = ct_ilk + 0.
         self.iterations = 0
         self.ct_ilk_lst = []
         self.unstable = np.zeros((I, L, K)).astype(bool)
@@ -149,20 +136,32 @@ class All2AllIterative(EngineeringWindFarmModel):
             self.iterations += 1
             ct_ilk = self.windTurbines.ct(np.maximum(WS_eff_ilk, 0), **wt_kwargs)
             if len(self.ct_ilk_lst) > 1:
-                ct_change = np.diff(np.array(self.ct_ilk_lst[-4:] + [ct_ilk]), axis=0)
-                # consider unstable if if ct change > 0.5 and ct has same values as 1-3 iterations ago
-                self.unstable |= (cabs(np.cumsum(ct_change[::-1], 0)).min(0) < 1e-3) & (cabs(ct_change[-1]) > .5)
-                # set ct to minimum of last 4 iterations
-                ct_ilk = np.where(self.unstable, np.min(np.array(self.ct_ilk_lst[-3:] + [ct_ilk]), 0), ct_ilk)
+                # consider last max 6 iterations
+                N = 6
+                ct_change = np.diff(np.array(self.ct_ilk_lst[-N:] + [ct_ilk]), axis=0)
 
+                # max ct step (cummax)
+                mc = [cabs(ct_change[-1])]
+                for ct_c in ct_change[::-1][1:]:
+                    mc.append(np.maximum(mc[-1], cabs(ct_c)))
+
+                ac = cabs(np.cumsum(ct_change[::-1], 0))  # actual change in ct compared to previuos iterations
+                sc = np.cumsum(cabs(ct_change[::-1]), 0)  # sum of step changes
+                with warnings.catch_warnings():
+                    warnings.filterwarnings('ignore', 'invalid value encountered in divide')
+                    unstable = ((ac / sc < 0.1) &  # change in ct < 10% of step sum
+                                (sc / mc > 2.8))  # step sum > 2.5 x max step, e.g. up-down-up
+                self.unstable |= np.any(unstable, 0)
+                # for unstable turbines, ct can only go down (typically shut-down)
+                ct_ilk = np.where(self.unstable, np.minimum(self.ct_ilk_lst[-1], ct_ilk), ct_ilk)
             self.ct_ilk_lst.append(ct_ilk)
+            # def p(v): np.round(np.array(v).squeeze(),3)
+            # for i, ct in enumerate(np.array(self.ct_ilk_lst).squeeze().T):
+            #     import matplotlib.pyplot as plt
+            #     plt.plot(ct, '-', marker=['.', 'x'][int(self.unstable.squeeze()[i])], label=i)
+            # plt.legend()
+            # plt.show()
 
-            # ensure idling wt in unstable flow cases do not cutin even if ws increases due to speedup
-            # this helps to converge
-            # ct_ilk[ioff] = np.minimum(ct_ilk[ioff], ct_last_ilk[ioff])
-            # ct_ilk = gradients.minimum(ct_ilk, self.ct_last_ilk, out=ct_ilk, where=self.ioff)
-            # self.ioff |= (self.unstable_lk)[na] & (ct_ilk <= ct_ilk_idle)
-            # self.ct_last_ilk = ct_ilk + 0.
             model_kwargs.update(dict(ct_ilk=ct_ilk, WS_eff_ilk=WS_eff_ilk))
             if self.inputModifierModels:
                 # x_ilk, y_ilk and h_ilk is may be updated by an inputModifierModel and
@@ -253,7 +252,7 @@ class All2AllIterative(EngineeringWindFarmModel):
             return WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict
 
         WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict = self.solver(get_new_WS_eff_ilk, WS_eff_ilk, TI_eff_ilk,
-                                                                          max(20, I))
+                                                                          max(20, 2 * I))
         # print("All2AllIterative converge after %d iterations" % (j + 1))
         # print(self.iterations, np.abs(get_new_WS_eff_ilk(WS_eff_ilk, TI_eff_ilk)[0] - WS_eff_ilk).max())
         self._reset_deficit()
