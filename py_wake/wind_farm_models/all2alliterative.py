@@ -334,7 +334,7 @@ class AdaptiveStep(FixedStep):
 
 
 class FixedPointSolver(All2AllIterativeSolver):
-    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=True, debug=False):
+    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=False, debug=False):
         self.tolerance = tolerance
         self.step_func = step_func
         self.verbose = verbose

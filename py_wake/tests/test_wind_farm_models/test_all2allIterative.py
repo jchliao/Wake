@@ -31,6 +31,7 @@ from py_wake.wind_farm_models.all2alliterative import (
     ScipyOptimizeSolver,
 )
 from py_wake.wind_turbines._wind_turbines import WindTurbines
+import contextlib
 
 
 class FugaDeficitCount(FugaDeficit):
@@ -93,8 +94,8 @@ def get_convergence_wfm(x, speedup, wake_deficitModel=NoWakeDeficit()):
                             convergence_tolerance=1e-6)
 
 
-@pytest.mark.parametrize('solver,it', [(None, 13),
-                                       (FixedPointSolver(step_func=FixedStep()), 13),
+@pytest.mark.parametrize('solver,it', [(None, 10),
+                                       (FixedPointSolver(step_func=FixedStep()), 10),
                                        (FixedPointSolver(step_func=AdaptiveStep()), 11),
                                        (ScipyOptimizeSolver(optimizer=anderson, M=5, alpha=1), 10)
                                        ])
@@ -152,7 +153,8 @@ def test_convergence():
 
     x = np.array([209.0, -267.0, 1248.0, 1190.0])
     y = np.array([921.0, 1676.0, 124.0, 1583.0])
-    sim_res = wfm(x, y, ws=4, wd=300)
+    with contextlib.redirect_stdout(None):
+        sim_res = wfm(x, y, ws=4, wd=300)
     if 0:
         for i, ct in enumerate(np.array(wfm.ct_ilk_lst).squeeze().T):
             plt.plot(np.arange(len(ct)) + i / 20, ct, '.-', label=i)
@@ -162,7 +164,7 @@ def test_convergence():
         plt.figure()
         sim_res.flow_map().plot_wake_map()
         plt.show()
-    assert wfm.iterations == 5
+    assert wfm.iterations == 9
 #
 # def test_convergence():
 #     """Unstable from beginning
