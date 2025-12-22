@@ -12,7 +12,7 @@ from py_wake.utils import weibull, xarray_utils  # register ilk function @Unused
 from py_wake.utils.functions import arg2ilk
 from py_wake.utils.gradients import autograd
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.parallelization import get_mpi_or_mp_and_ncpu, get_pool_map, get_mpi_map_func
+from py_wake.utils.parallelization import get_map_func
 from py_wake.wind_turbines import WindTurbines
 
 
@@ -283,11 +283,7 @@ class WindFarmModel(ABC):
             Local free-flow wind
         """
 
-    def _multiprocessing_chunks(
-        self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs
-    ):
-        is_mpi_run, n_cpu = get_mpi_or_mp_and_ncpu(n_cpu)
-
+    def _multiprocessing_chunks(self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs):
         wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
         ws_chunks = int(np.minimum(ws_chunks or 1, len(ws)))
 
@@ -333,15 +329,7 @@ class WindFarmModel(ABC):
                     'time': get_subtask_arg('time', time, wd_slice, ws_slice),
                     **{k: get_subtask_arg(k, v, wd_slice, ws_slice) for k, v in kwargs.items()}} for wd_slice, ws_slice in slice_lst]
 
-        if is_mpi_run:  # pragma: no cover
-            map_func = get_mpi_map_func(n_cpu)
-        elif n_cpu > 1:
-            map_func = get_pool_map(n_cpu)
-        else:
-            from tqdm import tqdm
-
-            def map_func(f, iter):
-                return tqdm(map(f, iter), total=len(iter), disable=not self.verbose)
+        map_func = get_map_func(n_cpu, verbose=self.verbose)
 
         return map_func, arg_lst, wd_chunks, ws_chunks
 

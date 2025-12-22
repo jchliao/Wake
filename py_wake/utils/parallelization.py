@@ -1,7 +1,7 @@
-import multiprocessing
 import atexit
-import platform
 import gc
+import multiprocessing
+import platform
 from itertools import starmap
 
 try:
@@ -26,30 +26,31 @@ def get_pool(processes=multiprocessing.cpu_count()):
     return pool_dict[processes]
 
 
-class gc_func():
-    def __init__(self, func):
-        self.func = func
-
-    def __call__(self, *args, **kwargs):
-        r = self.func(*args, **kwargs)
-        gc.collect()
-        return r
-
-
-def get_pool_map(processes=multiprocessing.cpu_count()):
-    pool = get_pool(processes)
-
-    def gc_map(func, iterable, chunksize=None):
-        return pool.map(gc_func(func), iterable, chunksize)
-    return gc_map
+# class gc_func():
+#     seems to have no effect
+#     def __init__(self, func):
+#         self.func = func
+#
+#     def __call__(self, *args, **kwargs):
+#         import time
+#         t = time.perf_counter()
+#         r = self.func(*args, **kwargs)
+#         print('f', time.perf_counter() - t)
+#         gc.collect()
+#         print('gc', time.perf_counter() - t)
+#         return r
 
 
-def get_pool_starmap(processes=multiprocessing.cpu_count()):
-    pool = get_pool(processes)
+def get_pool_map(n_cpu=multiprocessing.cpu_count(), starmap=False, verbose=True):
+    pool = get_pool(n_cpu)
 
-    def gc_map(func, iterable, chunksize=None):
-        return pool.starmap(gc_func(func), iterable, chunksize)
-    return gc_map
+    def pool_map(func, iterable, chunksize=None):
+        iterable = get_tqdm_iterable(iterable, verbose=verbose)
+        if starmap:
+            return pool.starmap(func, iterable, chunksize)
+        else:
+            return pool.map(func, iterable, chunksize)
+    return pool_map
 
 
 def close_pools():  # pragma: no cover
@@ -57,41 +58,38 @@ def close_pools():  # pragma: no cover
         pool.close()
 
 
-# def get_map_func(n_cpu, verbose, desc='', unit='it'):
-#     n_cpu = n_cpu or multiprocessing.cpu_count()
-#     if n_cpu > 1:
-#         map_func = get_pool_map(n_cpu)
-#     else:
-#         from tqdm import tqdm
-#
-#         def map_func(f, iter):
-#             return tqdm(map(f, iter), desc=desc, unit=unit, total=len(iter), disable=not verbose)
-#     return map_func
-
-
-def get_starmap_func(n_cpu, verbose, desc='', unit='it', leave=True):
-    n_cpu = n_cpu or multiprocessing.cpu_count()
-    if n_cpu > 1:
-        map_func = get_pool_starmap(n_cpu)
-    else:
-        from tqdm import tqdm
-
-        def map_func(f, iter):
-            return starmap(f, tqdm(iter, desc=desc, unit=unit, total=len(iter), disable=not verbose, leave=leave))
-    return map_func
-
-
-atexit.register(close_pools)
-
-
-def get_mpi_or_mp_and_ncpu(n_cpu):  # pragma: no cover
+def get_map_func(n_cpu, starmap=False, verbose=True, desc='', unit='it', leave=True):
     is_mpi_run = False
-    if MPI is not None:
+    if MPI is not None:  # pragma: no cover
         comm = MPI.COMM_WORLD
         size = comm.Get_size()
         is_mpi_run = size > 1 and n_cpu != 1
     n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
-    return is_mpi_run, n_cpu
+
+    if n_cpu > 1:
+        if is_mpi_run:
+            map_func = get_mpi_map_func(n_cpu, starmap=starmap)
+        else:
+            map_func = get_pool_map(n_cpu, starmap=starmap, verbose=verbose)
+    else:
+        if starmap:
+            from itertools import starmap
+            mapf = starmap
+        else:
+            mapf = map
+
+        def map_func(f, iter):
+            return mapf(f, get_tqdm_iterable(iter, desc=desc, unit=unit, verbose=verbose, leave=leave))
+    return map_func
+
+
+def get_tqdm_iterable(iterable, desc='', unit='it', total=None, verbose=True, leave=True):
+    from tqdm import tqdm
+    total = getattr(iterable, '__len__', total)
+    return tqdm(iterable, desc=desc, unit=unit, total=total, disable=not verbose, leave=leave)
+
+
+atexit.register(close_pools)
 
 
 def get_mpi_map_func(n_cpu, starmap=False):  # pragma: no cover
