@@ -334,11 +334,13 @@ class AdaptiveStep(FixedStep):
 
 
 class FixedPointSolver(All2AllIterativeSolver):
-    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=False, debug=False):
+    def __init__(self, tolerance=1e-6, step_func=FixedStep(), verbose=False, debug=False, no_convergence='warning'):
         self.tolerance = tolerance
         self.step_func = step_func
         self.verbose = verbose
         self.debug = debug
+        assert no_convergence in ['warning', 'error', 'ignore']
+        self.no_convergence = no_convergence
 
     def __call__(self, get_new_WS_eff, WS_eff_ilk, TI_eff_ilk, max_iter):
         self.diff = []
@@ -366,8 +368,12 @@ class FixedPointSolver(All2AllIterativeSolver):
             WS_eff_ilk_last = WS_eff_ilk + 0  # fast autograd-friendly copy
 
         else:
-            warnings.warn(
-                f'All2AllIterative did not converge, max WS_eff difference from last iteration {self.diff[-1]}')
+            msg = f'All2AllIterative did not converge, max WS_eff difference from last iteration {self.diff[-1]}'
+
+            if self.no_convergence == 'warning':
+                warnings.warn(msg)
+            elif self.no_convergence == 'error':
+                raise Exception(msg)
 
         return WS_eff_ilk, TI_eff_ilk, ct_ilk, modified_input_dict
 
