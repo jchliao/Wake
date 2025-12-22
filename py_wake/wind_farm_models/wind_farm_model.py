@@ -12,7 +12,7 @@ from py_wake.utils import weibull, xarray_utils  # register ilk function @Unused
 from py_wake.utils.functions import arg2ilk
 from py_wake.utils.gradients import autograd
 from py_wake.utils.model_utils import check_model, fix_shape
-from py_wake.utils.parallelization import get_map_func
+from py_wake.utils.parallelization import get_map_func, get_n_cpu
 from py_wake.wind_turbines import WindTurbines
 
 
@@ -284,6 +284,7 @@ class WindFarmModel(ABC):
         """
 
     def _multiprocessing_chunks(self, wd, ws, time, n_cpu, wd_chunks, ws_chunks, **kwargs):
+        n_cpu = get_n_cpu(n_cpu)
         wd_chunks = int(np.minimum(wd_chunks or n_cpu, len(wd)))
         ws_chunks = int(np.minimum(ws_chunks or 1, len(ws)))
 

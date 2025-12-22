@@ -58,16 +58,20 @@ def close_pools():  # pragma: no cover
         pool.close()
 
 
-def get_map_func(n_cpu, starmap=False, verbose=True, desc='', unit='it', leave=True):
-    is_mpi_run = False
-    if MPI is not None:  # pragma: no cover
+def get_n_cpu(n_cpu):
+    if MPI is None:
+        n_cpu = n_cpu or multiprocessing.cpu_count()
+    else:  # pragma: no cover
         comm = MPI.COMM_WORLD
-        size = comm.Get_size()
-        is_mpi_run = size > 1 and n_cpu != 1
-    n_cpu = size if is_mpi_run else (n_cpu or multiprocessing.cpu_count())
+        n_cpu = min(n_cpu or comm.Get_size(), comm.Get_size())
+    return n_cpu
+
+
+def get_map_func(n_cpu, starmap=False, verbose=True, desc='', unit='it', leave=True):
+    n_cpu = get_n_cpu(n_cpu)
 
     if n_cpu > 1:
-        if is_mpi_run:
+        if MPI and n_cpu > 1:  # pragma: no cover
             map_func = get_mpi_map_func(n_cpu, starmap=starmap)
         else:
             map_func = get_pool_map(n_cpu, starmap=starmap, verbose=verbose)
@@ -85,7 +89,7 @@ def get_map_func(n_cpu, starmap=False, verbose=True, desc='', unit='it', leave=T
 
 def get_tqdm_iterable(iterable, desc='', unit='it', total=None, verbose=True, leave=True):
     from tqdm import tqdm
-    total = getattr(iterable, '__len__', total)
+    total = getattr(iterable, '__len__', lambda: total)()
     return tqdm(iterable, desc=desc, unit=unit, total=total, disable=not verbose, leave=leave)
 
 
