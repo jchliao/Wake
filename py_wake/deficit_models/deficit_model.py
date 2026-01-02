@@ -183,7 +183,7 @@ class XRLUTDeficitModel(WakeDeficitModel, BlockageDeficitModel, XRLUTModel):
 
     def __init__(self, da, get_input=None, get_output=None,
                  method='linear', bounds='limit',
-                 rotorAvgModel=None, groundModel=None, use_effective_ws=True, use_effective_ti=False):
+                 superpositionModel=None, rotorAvgModel=None, groundModel=None, use_effective_ws=True, use_effective_ti=False):
         """
         Parameters
         ----------
@@ -210,8 +210,10 @@ class XRLUTDeficitModel(WakeDeficitModel, BlockageDeficitModel, XRLUTModel):
             how to handle out-of-bounds coordinate interpolation, see GridInterpolator
         """
         XRLUTModel.__init__(self, da, get_input, get_output, method=method, bounds=bounds)
-        BlockageDeficitModel.__init__(self, upstream_only=True, rotorAvgModel=rotorAvgModel, groundModel=groundModel)
-        WakeDeficitModel.__init__(self, rotorAvgModel=rotorAvgModel, groundModel=groundModel,
+        BlockageDeficitModel.__init__(self, upstream_only=True, superpositionModel=superpositionModel,
+                                      rotorAvgModel=rotorAvgModel, groundModel=groundModel)
+        WakeDeficitModel.__init__(self, superpositionModel=superpositionModel, rotorAvgModel=rotorAvgModel,
+                                  groundModel=groundModel,
                                   use_effective_ws=use_effective_ws, use_effective_ti=use_effective_ti)
 
     @property
